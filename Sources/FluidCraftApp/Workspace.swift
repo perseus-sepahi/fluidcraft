@@ -213,7 +213,9 @@ final class Workspace {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.runScript(Array(cmds.dropFirst())) }
     }
 
-    static let version = "1.0"
+    /// The app's version from its Info.plist (Scripts/build-app.sh sets it), so the console banner
+    /// can't fall behind a release; "dev" when run from `swift run` without a bundle.
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     // MARK: Console
 
