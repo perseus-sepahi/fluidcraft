@@ -27,19 +27,21 @@ let package = Package(
         // OpenFOAM backend: installation discovery, case writer, staged runner, log parsing,
         // result reading and snappyHexMesh CAD meshing.
         .target(name: "FluidCraftFoam", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
+        // Live preview: a lattice Boltzmann solver on the Metal GPU, filled from the case being set up.
+        .target(name: "FluidCraftLive", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
         .executableTarget(
             name: "FluidCraftApp",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
             swiftSettings: plain
         ),
         .executableTarget(
             name: "FluidCraftCLI",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
             swiftSettings: plain
         ),
         .testTarget(
             name: "FluidCraftTests",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
             resources: [.copy("Fixtures")],
             swiftSettings: plain
         ),

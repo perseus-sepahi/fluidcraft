@@ -18,6 +18,7 @@ struct StartPage: View {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Welcome to FluidCraft").font(.title2.weight(.semibold))
+                    Text("A Mac interface for OpenFOAM®").font(.headline).foregroundStyle(.secondary)
                     Text("Set up a CFD case, mesh it with blockMesh, Gmsh or snappyHexMesh, solve it with OpenFOAM, and look at the results here.")
                         .font(.callout).foregroundStyle(.secondary)
                 }

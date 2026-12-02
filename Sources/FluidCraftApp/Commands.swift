@@ -3,6 +3,7 @@ import FluidCraftMesh
 import FluidCraftSolver
 import FluidCraftPost
 import FluidCraftFoam
+import FluidCraftLive
 import AppKit
 
 /// Text command interface (console). Paths follow a Fluent-like menu tree.
@@ -35,6 +36,7 @@ extension Workspace {
       /validate <keyword>                    solve a validation benchmark with OpenFOAM (e.g. cavity, sod, ramp)
       /tutorial <id>                         \(TutorialCatalog.all.map(\.id).joined(separator: ", "))
       /show <page>                           open a task page (e.g. openfoam, boundary-conditions)
+      /live [speed|vorticity|pressure] [coarse|medium|fine] [zoom]   live GPU preview of the open case
       /openfoam/run | write | load | clean   run, write, load results of, or clean the OpenFOAM case
       /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields
       /openfoam/paraview                     open the case in ParaView
@@ -197,9 +199,19 @@ extension Workspace {
         case "/cad/analyse", "/cad/analyze":
             guard !cadSpec.path.isEmpty else { log("Choose a CAD file or sample on the CAD Analysis page first.", .warning); return }
             buildCADAnalysis(run: arg(0)?.lowercased() == "run")
+        case "/live":
+            for a in [arg(0), arg(1), arg(2)].compactMap({ $0?.lowercased() }) {
+                if let z = Float(a) { live.zoom = max(1, z); live.centre = nil }
+                if let f = LiveSolver.Field.allCases.first(where: { $0.title.lowercased() == a }) { live.field = f }
+                if let r = LiveLattice.Resolution.allCases.first(where: { $0.rawValue.lowercased() == a }), r != live.resolution {
+                    live.resolution = r; live.solver = nil
+                }
+            }
+            graphicsTab = .live
+            if mesh != nil && live.solver == nil && !live.building { live.build(self) }
         case "/show":
             guard let n = arg(0)?.lowercased() else { log("usage: /show <page>", .warning); return }
-            let all: [OutlineItem] = [.module, .meshGeneration, .meshInfo, .general, .models, .materials, .cellZones, .boundaries, .expressions, .referenceValues,
+            let all: [OutlineItem] = [.start, .module, .meshGeneration, .meshInfo, .general, .models, .materials, .cellZones, .boundaries, .expressions, .referenceValues,
                                       .methods, .controls, .reportDefinitions, .monitors, .initialization, .openfoam, .runCalculation,
                                       .surfaces, .graphicsMesh, .contours, .vectors, .pathlines, .xyPlot, .reports, .validation]
             if let item = all.first(where: { $0.title.lowercased().replacingOccurrences(of: " ", with: "-").hasPrefix(n) }) { selection = item }

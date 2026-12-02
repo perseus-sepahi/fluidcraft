@@ -42,6 +42,7 @@
   <a href="#modules">Modules</a>
   <a href="#meshing">Meshing</a>
   <a href="#running">Running OpenFOAM</a>
+  <a href="#live">Live preview (GPU)</a>
   <a href="#results">Results</a>
   <a href="#python">Python scripts</a>
   <a href="#ai">AI assistant and PINNs</a>
@@ -52,7 +53,7 @@
 </nav>
 <main>
 <h1>FluidCraft Guide</h1>
-<p class="lead">FluidCraft is a computational fluid dynamics (CFD) app for macOS. You set up the case, mesh it and look at the results in FluidCraft; <strong>OpenFOAM solves it</strong>. Meshes come from OpenFOAM's blockMesh and snappyHexMesh and from Gmsh.</p>
+<p class="lead">FluidCraft is a Mac interface for OpenFOAM®, for computational fluid dynamics (CFD). You set up the case, mesh it and look at the results in FluidCraft; <strong>OpenFOAM solves it</strong>. Meshes come from OpenFOAM's blockMesh and snappyHexMesh and from Gmsh.</p>
 
 <h2 id="start">Getting started</h2>
 <h3>What you need</h3>
@@ -79,7 +80,7 @@
   <tr><td>Module ribbon (top)</td><td>Picks a workflow: Wind Energy, Electronics Cooling, General CFD &amp; CAD, Pre &amp; Post-Processing, AI &amp; Machine Learning. On the right it shows the module and case you are working on, and the OpenFOAM status.</td></tr>
   <tr><td>Sidebar (left)</td><td>The steps of a case: Case, Meshing, Setup, Solution, Results. A <span style="color:#34c759">✓</span> marks a finished step; an <span style="color:#ff9500">!</span> marks one that needs attention (hover to see why). Pages with nothing to show yet are dimmed.</td></tr>
   <tr><td>Task panel (middle)</td><td>The settings of the selected step.</td></tr>
-  <tr><td>Graphics (right)</td><td>The mesh and results, plus tabs for Scaled Residuals, Report Plots and XY Plot. Drag to rotate, scroll to zoom.</td></tr>
+  <tr><td>Graphics (right)</td><td>The mesh and results, plus tabs for the Live Preview, Scaled Residuals, Report Plots and XY Plot. Drag to rotate, scroll to zoom.</td></tr>
   <tr><td>Console (bottom right)</td><td>What FluidCraft and OpenFOAM are doing, and a command line (type <code>help</code>).</td></tr>
   <tr><td>Toolbar</td><td>Mesh, Check, Initialize, Calculate (<kbd>⌘R</kbd>) / Stop (<kbd>⌘.</kbd>), and the display mode: Mesh, Contours, Vectors, Pathlines.</td></tr>
 </table>
@@ -124,6 +125,16 @@
 <p><em>Run Calculation</em> (or <kbd>⌘R</kbd>) writes the case into <code>~/FluidCraft/&lt;case title&gt;</code> and runs it. FluidCraft picks the OpenFOAM application from your setup (simpleFoam, pimpleFoam, buoyant and compressible solvers, chtMultiRegionFoam for conjugate heat transfer, rhoCentralFoam for supersonic flow); the <em>OpenFOAM</em> page lets you override it and set the number of cores.</p>
 <p>The case folder is a normal OpenFOAM case with an <code>Allrun</code> script, so you can also run it in a terminal or on another computer. Solve › Load OpenFOAM Results reads results back.</p>
 <div class="note"><strong>Custom OpenFOAM content.</strong> A case can carry extra stages, function objects or dictionary text. OpenFOAM features such as <code>#codeStream</code> can run programs, so when you open a case from someone else that contains such content, FluidCraft lists it and asks you to approve it before anything runs.</div>
+
+<h2 id="live">Live preview (GPU)</h2>
+<p>The <strong>Live Preview</strong> tab above the graphics shows the flow of the open case while it is being computed, many times a second, on your Mac's GPU. Use it to see whether a setup behaves as you expect (where the flow goes, where it separates, whether vortices shed) before starting an OpenFOAM run.</p>
+<ul>
+  <li>It fills a uniform lattice from your mesh and boundary conditions: walls (still or moving), inlets and far fields with their velocity, outlets, and symmetry planes. Solid zones are walls.</li>
+  <li>Choose <em>Speed</em>, <em>Vorticity</em> or <em>Pressure</em>; for 3D cases, the slice direction and position. Scroll or pinch to zoom, drag to pan, double-click to fit.</li>
+  <li><em>Inlet speed</em> scales every inlet and moving wall while it runs. <em>Coarse</em>, <em>Medium</em> and <em>Fine</em> set the lattice size.</li>
+  <li>When you change the case, <em>Case Changed: Rebuild</em> appears; loading a different mesh rebuilds it automatically.</li>
+</ul>
+<div class="note"><strong>What it is and is not.</strong> The preview uses the lattice Boltzmann method in single precision: fast and approximate. It shows the flow only (no temperature, buoyancy or compressibility), with the geometry resolved as lattice steps. At high Reynolds numbers the lattice needs more viscosity than your fluid has to stay stable, and the tab says what Reynolds number it is really running at; a finer resolution brings it closer. Checked results: a channel flow matches the exact parabola, the Re 100 lid-driven cavity is within 0.03 of Ghia et al., and the Re 100 cylinder sheds at a Strouhal number of 0.152 (medium) and 0.162 (fine), against 0.164–0.166. <strong>Use OpenFOAM (Run with OpenFOAM) for the numbers you report.</strong></div>
 
 <h2 id="results">Results</h2>
 <ul>

@@ -87,7 +87,7 @@ enum OutlineItem: Hashable, Identifiable {
 }
 
 enum GraphicsTab: String, CaseIterable, Identifiable {
-    case viewport = "Graphics", residuals = "Scaled Residuals", reports = "Report Plots", xy = "XY Plot"
+    case viewport = "Graphics", live = "Live Preview", residuals = "Scaled Residuals", reports = "Report Plots", xy = "XY Plot"
     var id: String { rawValue }
 }
 
@@ -165,6 +165,8 @@ final class Workspace {
     /// Module selected in the ribbon, and every module's parameters.
     var activeModule: AppModule = .customCase
     var moduleParams = ModuleParameters()
+    /// Live Preview tab: the GPU lattice Boltzmann preview of the open case.
+    var live = LivePreviewModel()
     var moduleCores = max(1, min(8, ProcessInfo.processInfo.activeProcessorCount / 2))
     // PINN
     var pinnJob: PINNJob?

@@ -2098,6 +2098,7 @@ final class Writer {
                     type            wallShearStress;
                     libs            (fieldFunctionObjects);
                     patches         (\(walls.joined(separator: " ")));
+                    executeControl  writeTime;   // only read at the end: computing it every step cost ~8 %
                     writeControl    writeTime;
                     log             false;
                 }
@@ -2110,6 +2111,7 @@ final class Writer {
                 {
                     type            yPlus;
                     libs            (fieldFunctionObjects);
+                    executeControl  writeTime;
                     writeControl    writeTime;
                 }
 
@@ -2282,7 +2284,7 @@ final class Writer {
 
             """)
         }
-        if o.wallHeatFlux && thermal { fo("wallHeatFlux", "        type            wallHeatFlux;\n        libs            (fieldFunctionObjects);\n        writeControl    writeTime;\n") }
+        if o.wallHeatFlux && thermal { fo("wallHeatFlux", "        type            wallHeatFlux;\n        libs            (fieldFunctionObjects);\n        executeControl  writeTime;\n        writeControl    writeTime;\n") }
         if o.turbulenceFields && turb.family != .laminar {
             fo("turbulenceFields", "        type            turbulenceFields;\n        libs            (fieldFunctionObjects);\n        fields          (k epsilon omega nut R);\n        writeControl    writeTime;\n")
         }

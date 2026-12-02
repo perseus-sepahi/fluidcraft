@@ -161,7 +161,7 @@ struct GraphicsArea: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 460)
+                .frame(maxWidth: 580)
                 Spacer()
                 if ws.graphicsTab == .viewport {
                     Menu {
@@ -190,6 +190,12 @@ struct GraphicsArea: View {
                     } else {
                         GraphicsOverlay(scene: ws.scene)
                     }
+                } else if ws.graphicsTab == .live {
+                    LivePreviewView(ws: ws, model: ws.live)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .onChange(of: ws.mesh.map(ObjectIdentifier.init)) { _, id in
+                            if id != nil { ws.live.build(ws) }
+                        }
                 } else if ws.graphicsTab == .residuals {
                     ResidualChart(history: ws.residuals).padding()
                         .background(Color(nsColor: .textBackgroundColor))

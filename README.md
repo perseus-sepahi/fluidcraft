@@ -1,7 +1,7 @@
 # FluidCraft
 
-**Computational fluid dynamics for the Mac.** Set up a flow or heat-transfer case, mesh it,
-solve it with OpenFOAM and look at the results, all in one native macOS app.
+**A Mac interface for OpenFOAM®.** Computational fluid dynamics in one native macOS app: set up
+a flow or heat-transfer case, mesh it, solve it with OpenFOAM and look at the results.
 
 ![FluidCraft showing the velocity field of a lid-driven cavity](Docs/screenshots/cavity.jpg)
 
@@ -32,6 +32,9 @@ Homebrew), or shows where to download them.
   solid and porous zones, rotating zones, periodic boundaries, expressions of x, y, z and t.
 - **Meshing** with blockMesh, Gmsh and snappyHexMesh, prism layers sized from a y⁺ target, and
   import of Fluent, Gmsh and OpenFOAM meshes through OpenFOAM's own converters.
+- **Live preview on the GPU**: the flow of the case you are setting up, computed on the Mac's
+  GPU many times a second (a lattice Boltzmann solver in Metal), so you see where it goes and
+  whether it sheds vortices before starting an OpenFOAM run.
 - **Results** in the app: contours, vectors, pathlines, cut planes, XY plots, forces and flow
   reports, plus one-click export to ParaView.
 - **Python scripts** for your own post-processing, **physics-informed neural networks**

@@ -214,6 +214,86 @@ Mesh checks: block meshes reproduce the spec's graded spacing (cell centres with
 - Steady heat-transfer cases use PBiCGStab/DILU for the energy equation and relax it to 0.7 at most. With smoothSolver, the diffusion-dominated first iteration of a heated channel did not converge, and the density collapsed.
 - The residuals plotted are OpenFOAM's initial residuals (what residualControl judges), mapped onto FluidCraft's equation names.
 
+## GPU: the live preview, and why OpenFOAM stays on the CPU
+
+**Live preview** (`Sources/FluidCraftLive`, the Live Preview tab, console `/live`). A lattice
+Boltzmann solver in Metal, single precision: D2Q9 for 2D cases, D3Q19 for 3D, regularized BGK
+collision with a Smagorinsky eddy viscosity (C = 0.15), pull streaming between two buffers.
+The lattice is filled from the open case: nodes inside the mesh are fluid (point location in
+the mesh's cells); non-fluid nodes next to fluid take the condition of the nearest boundary
+face. The boundary rules:
+- walls bounce back halfway, with the moving-wall term;
+- inlets and far fields impose equilibrium at their velocity and density 1;
+- outlets impose density 1 at the local velocity, never inflow, behind an absorbing layer of
+  rising viscosity;
+- symmetry and slip walls reflect;
+- solid zones are walls.
+
+Velocities ramp up from rest over 1,500 steps. Units:
+- **Lattice speed.** The fastest boundary moves at lattice speed 0.07 (2D) or 0.05 (3D), leaving
+  room for a 3× acceleration through gaps below lattice Mach 0.3.
+- **Viscosity.** The case's own viscosity is used where the lattice can resolve it.
+  Otherwise it is raised to a cell Reynolds number of 20. At 50, the mixing tee showed
+  node-to-node wiggles 23× larger. The tab states the Reynolds number the preview actually
+  runs at.
+- **Recovery.** If a lattice ever diverges, the app restarts it with twice the viscosity, at
+  most three times.
+
+| Check (`LiveTests`) | Result | Reference |
+|---|---|---|
+| 2D channel, uniform inlet | developed profile within 3 % of the parabola, centre/mean 1.5 ± 0.03, flow equal at two sections to 1 % | exact Poiseuille |
+| Lid-driven cavity Re = 100, filled from the cavity case (240² lattice) | max \|u − u_Ghia\| < 0.03 on the vertical centreline | Ghia et al. 1982 |
+| Cylinder Re = 100, filled from the O-grid case | Strouhal number 0.152 (medium, D ≈ 10 nodes), 0.162 (fine, D ≈ 19 nodes) | 0.164–0.166 |
+| 3D duct with a solid block, from a block mesh | fluid volume within 5 %, inlets and outlets found, stable for 20,000 steps | — |
+| Throughput, 1.2 million-node 3D box (M3 Pro) | 650–700 million lattice updates per second (about 550 steps/s) | — |
+
+The preview shows the flow only: no temperature, buoyancy, compressibility or turbulence
+model beyond the eddy viscosity, and geometry resolved as lattice steps. OpenFOAM gives the
+results to report.
+
+**Precision.** `LiveTests.singlePrecisionMatchesDoubleReference` runs the same scheme in
+Double on the CPU. On the channel, the GPU's single-precision velocities differ from it by
+2.6·10⁻⁵ U, about 3 % of the scheme's own error there (9.2·10⁻⁴ U). In real previews, the
+resolution error is percent-level, so double precision would change nothing visible.
+Emulated double on the GPU (two floats per number, compiled with `mathMode = .safe`, since
+fast math silently drops the error terms) matched CPU double to 2·10⁻¹⁴. But it was only
+1.2× faster than 6 CPU cores on a sparse product, even with the work queued back to back,
+because it moves as many bytes as double.
+
+**Other GPUs.** Lattice Boltzmann speed is set by memory bandwidth. The preview reaches
+650–700 million lattice updates/s on an M3 Pro (about 150 GB/s). For comparison, the FluidX3D
+README's single-GPU table (FP32/FP32, million updates/s):
+
+| GPU | Bandwidth (GB/s) | FluidX3D |
+|---|---|---|
+| Apple M2 Max | 400 | 2,405 |
+| Apple M3 Ultra | 819 | 4,438 |
+| Nvidia RTX 4090 | 1,008 | 5,624 |
+| Nvidia RTX 5090 | 1,792 | 9,522 |
+| Nvidia H100 SXM5 | 3,350 | 17,602 |
+| AMD Instinct MI300X | 5,300 | 22,867 |
+
+FluidCraft's Metal code runs only on Apple silicon.
+
+**Why there is no GPU solver inside OpenFOAM runs** (measured 1 December 2026, M3 Pro):
+- **Where the time goes.** OpenFOAM's own profiling of the 394k-cell turbulent pipe on 6 cores
+  puts the pressure solve at 14.5 % of a steady simpleFoam run (all linear solves 31 %) and 52 %
+  of a transient pimpleFoam run. The rest is building the equations, turbulence and gradients,
+  which a GPU linear solver does not touch.
+- **What the GPU can do.** Apple GPUs have no 64-bit floating point. A 32-bit sparse
+  matrix–vector product on a 405k-row 7-point matrix takes 0.20–0.22 ms on the GPU, against
+  0.47 ms in 64-bit on 6 CPU threads: 2.2–2.4×, because the CPU and GPU share the same memory
+  bandwidth. It is only 1.2–1.4× when the CPU waits for the GPU after each product, as a Krylov
+  solver driven from OpenFOAM must.
+- **What that adds up to.** Even a perfect GPU pressure solver would make steady runs about
+  1.08× and transient runs at most about 1.35× faster. It would also need an OpenFOAM plug-in
+  built for each OpenFOAM version on each Mac. It was not built.
+
+The same profiling found that the wall shear stress and y⁺ were computed on every iteration
+(about 10 % of a steady run) although FluidCraft reads them only at the end. They now run
+only at write time (`executeControl writeTime`), with identical results to within the
+run-to-run variation of parallel runs.
+
 ## Build and install
 
 Requirements: macOS 15+, Xcode 16+ (Swift 6) to build, and these programs at run time. **Settings › Tools** in the app shows whether each is installed (path and version), opens its download page, copies its Terminal command, and installs it with Homebrew on request (it asks first and shows the output):
@@ -319,6 +399,7 @@ Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log 
                        snappyHexMesh meshing, mesh conversion (fluentMeshToFoam, gmshToFoam), external tools
                        (detection, Homebrew installs), tutorials, benchmarks, validation suite, modules, PINN,
                        Python post-processing
+Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
 Sources/FluidCraftApp      SwiftUI app and Metal renderer
 Sources/FluidCraftCLI      batch interface
 Tests/FluidCraftTests      unit, round-trip and OpenFOAM integration tests
@@ -346,7 +427,7 @@ does not set up yet. The main gaps against Fluent, grouped by area:
 - Fluent's coupled pressure-based solver, pseudo-transient and FMG initialization have no OpenFOAM equivalent; OpenFOAM's segregated SIMPLE/PIMPLE/PISO and the density-based rhoCentralFoam are what FluidCraft drives.
 
 **Scale and performance**
-- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has no counterpart (OpenFOAM is CPU-only).
+- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has no counterpart (OpenFOAM is CPU-only, and a GPU plug-in was measured not to pay off on Apple silicon; see above). The GPU runs FluidCraft's approximate live preview instead.
 
 **Customisation, automation and post-processing**
 - UDFs and PyFluent: FluidCraft has JSON cases, a CLI, console commands, Python post-processing scripts, OpenFOAM coded conditions through raw dictionary text, and custom OpenFOAM stages.
