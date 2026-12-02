@@ -1,5 +1,23 @@
 # FluidCraft launch record
 
+## 1.1 — 1 December 2026
+
+Live Preview on the GPU (lattice Boltzmann in Metal), wall shear / y⁺ / wall heat flux computed at
+write time only (about 10 % faster steady runs), and the tagline **"A Mac interface for OpenFOAM®"**
+on the Start page, About box, README, guide, GitHub description and website.
+
+**Name idea checked and dropped** (1 Dec 2026): "OpenFLUID" is an active open-source simulation
+platform from INRAE (github.com/OpenFLUID/openfluid, since about 2010), with openfluid.org and
+openfluid-project.org held through a brand-protection registrar. A name made to look like OpenFOAM
+would also run against OpenCFD's trade mark guidelines (referential use only, any capitalisation),
+so the OpenFOAM link is made with the referential tagline instead.
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.1 (21) | GitHub release `v1.1`: `FluidCraft.dmg` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.1
+
 ## 1.0 — 25 November 2026
 
 **Name check** (25 Nov 2026). FluidCraft replaced Curlew; "Fluxion" was rejected first (live US
