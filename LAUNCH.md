@@ -14,9 +14,12 @@ so the OpenFOAM link is made with the referential tagline instead.
 
 | OS | Edition | Version / build | Where |
 |---|---|---|---|
-| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.1 (21) | GitHub release `v1.1`: `FluidCraft.dmg` |
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.1 (23) | GitHub release `v1.1`: `FluidCraft.dmg` |
 
 - Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.1
+- The first 1.1 upload (build 21) showed "FluidCraft 1.0" in the console banner; about ten minutes
+  after publishing, the disk image was replaced with build 23 (banner reads the bundle version) and
+  the `v1.1` tag moved to that commit.
 
 ## 1.0 — 25 November 2026
 
