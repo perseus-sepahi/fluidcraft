@@ -217,8 +217,10 @@ Mesh checks: block meshes reproduce the spec's graded spacing (cell centres with
 ## GPU: the live preview, and why OpenFOAM stays on the CPU
 
 **Live preview** (`Sources/FluidCraftLive`, the Live Preview tab, console `/live`). A lattice
-Boltzmann solver in Metal, single precision: D2Q9 for 2D cases, D3Q19 for 3D, regularized BGK
-collision with a Smagorinsky eddy viscosity (C = 0.15), pull streaming between two buffers.
+Boltzmann solver in Metal: D2Q9 for 2D cases, D3Q19 for 3D, regularized BGK collision with a
+Smagorinsky eddy viscosity (C = 0.15), pull streaming between two buffers. Arithmetic is 32-bit;
+the populations are stored as 16-bit halves (see Precision). Velocity and density are written
+only on the last step of each batch, and every step only at nodes next to an outlet.
 The lattice is filled from the open case: nodes inside the mesh are fluid (point location in
 the mesh's cells); non-fluid nodes next to fluid take the condition of the nearest boundary
 face. The boundary rules:
@@ -245,24 +247,37 @@ Velocities ramp up from rest over 1,500 steps. Units:
 | Lid-driven cavity Re = 100, filled from the cavity case (240² lattice) | max \|u − u_Ghia\| < 0.03 on the vertical centreline | Ghia et al. 1982 |
 | Cylinder Re = 100, filled from the O-grid case | Strouhal number 0.152 (medium, D ≈ 10 nodes), 0.162 (fine, D ≈ 19 nodes) | 0.164–0.166 |
 | 3D duct with a solid block, from a block mesh | fluid volume within 5 %, inlets and outlets found, stable for 20,000 steps | — |
-| Throughput, 1.2 million-node 3D box (M3 Pro) | 650–700 million lattice updates per second (about 550 steps/s) | — |
+| Throughput, 1.2 million-node box (M3 Pro) | 3D: 1,470 million lattice updates per second (1,200 steps/s); 2D: 3,150 million | 3D: 767 million before 16-bit storage and fewer writes |
 
 The preview shows the flow only: no temperature, buoyancy, compressibility or turbulence
 model beyond the eddy viscosity, and geometry resolved as lattice steps. OpenFOAM gives the
 results to report.
 
-**Precision.** `LiveTests.singlePrecisionMatchesDoubleReference` runs the same scheme in
-Double on the CPU. On the channel, the GPU's single-precision velocities differ from it by
-2.6·10⁻⁵ U, about 3 % of the scheme's own error there (9.2·10⁻⁴ U). In real previews, the
-resolution error is percent-level, so double precision would change nothing visible.
+**Precision.** `LiveTests.reducedPrecisionMatchesDoubleReference` runs the same scheme in
+Double on the CPU. On the channel:
+- **32-bit storage:** the GPU's velocities differ from double by 2.4·10⁻⁵ U, about 3 % of the
+  scheme's own error there (9.2·10⁻⁴ U).
+- **16-bit storage** (the default): 2.1·10⁻³ U. That is twice the channel's scheme error,
+  which is exceptionally small for this textbook flow, and far below the percent-level
+  resolution error of real previews. The cylinder's Strouhal number moves from 0.1523 to
+  0.1528 (medium) and from 0.1616 to 0.1623 (fine), against 0.164–0.166.
+
+16-bit storage follows FluidX3D's "FP16S" idea (Lehmann, 2022): each population is stored as its
+departure from the lattice weight, f − w, which is zero for fluid at rest, scaled by 2¹⁵ to use the
+half's exponent range, and expanded to 32 bits for all arithmetic. The step is limited by memory
+bandwidth and the arithmetic has room to spare, so halving the bytes moved (and writing velocity
+and density only when they are drawn or needed) took the 3D box from 767 to 1,470 million updates/s
+(1.9×) and halves the memory a lattice needs. `LiveSolver(storage: .float32)` keeps 32-bit storage.
+Double precision would change nothing visible.
 Emulated double on the GPU (two floats per number, compiled with `mathMode = .safe`, since
 fast math silently drops the error terms) matched CPU double to 2·10⁻¹⁴. But it was only
 1.2× faster than 6 CPU cores on a sparse product, even with the work queued back to back,
 because it moves as many bytes as double.
 
-**Other GPUs.** Lattice Boltzmann speed is set by memory bandwidth. The preview reaches
-650–700 million lattice updates/s on an M3 Pro (about 150 GB/s). For comparison, the FluidX3D
-README's single-GPU table (FP32/FP32, million updates/s):
+**Other GPUs.** Lattice Boltzmann speed is set by memory bandwidth. The preview reaches 830
+(32-bit storage) and 1,470 (16-bit storage) million 3D lattice updates/s on an M3 Pro (about
+150 GB/s). For comparison, the FluidX3D README's single-GPU table (FP32/FP32, million updates/s;
+its FP16 storage modes roughly double these):
 
 | GPU | Bandwidth (GB/s) | FluidX3D |
 |---|---|---|

@@ -29,7 +29,7 @@ cp "$BIN/fluidcraft-cli" "$APP/Contents/Helpers/fluidcraft"
 cp "$ROOT/Assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Assets/Credits.rtf" "$APP/Contents/Resources/Credits.rtf"   # shown in the About box
 ditto "$ROOT/Docs/Guide" "$APP/Contents/Resources/Guide"
-VERSION="1.1"
+VERSION="1.1.1"
 SIGN_ID="Developer ID Application: MOHAMMADREZA SEPAHI (ZY74XX7D42)"
 BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 

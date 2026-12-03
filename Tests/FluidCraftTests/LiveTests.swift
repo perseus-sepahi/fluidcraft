@@ -43,10 +43,11 @@ import Foundation
         #expect(worst < 0.03 * 1.5 * mean, "largest deviation from the parabola \(worst / (1.5 * mean))")
     }
 
-    /// The GPU's single precision against an independent double-precision CPU implementation of
-    /// the same scheme (D2Q9, regularized BGK, the same boundary rules and start-up ramp) on the
-    /// channel: how much 32-bit arithmetic changes the result, next to the scheme's own error.
-    @Test func singlePrecisionMatchesDoubleReference() throws {
+    /// The GPU's 32-bit arithmetic, with populations stored in 32 or 16 bits, against an
+    /// independent double-precision CPU implementation of the same scheme (D2Q9, regularized BGK,
+    /// the same boundary rules and start-up ramp) on the channel: how much the reduced precision
+    /// changes the result, next to the scheme's own error.
+    @Test func reducedPrecisionMatchesDoubleReference() throws {
         let nx = 160, ny = 34, n = nx * ny, U = 0.05, tau = 0.65, steps = 30_000, ramp = 1500
         var flags = [UInt8](repeating: 0, count: n)
         var vel = [SIMD4<Float>](repeating: .zero, count: n)
@@ -56,9 +57,14 @@ import Foundation
             else if x == 0 { flags[i] = 2; vel[i] = SIMD4(Float(U), 0, 0, 0) }
             else if x == nx - 1 { flags[i] = 3 }
         }}
-        let gpu = try LiveSolver(lattice: LiveLattice(dimensions: 2, nx: nx, ny: ny, nz: 1, flags: flags, velocity: vel, tau: tau))
-        gpu.smagorinsky = 0; gpu.rampSteps = ramp; gpu.reset()
-        gpu.run(steps: steps)
+        func gpuRun(_ storage: LiveSolver.Storage) throws -> LiveSolver {
+            let gpu = try LiveSolver(lattice: LiveLattice(dimensions: 2, nx: nx, ny: ny, nz: 1, flags: flags, velocity: vel, tau: tau),
+                                     storage: storage)
+            gpu.smagorinsky = 0; gpu.rampSteps = ramp; gpu.reset()
+            gpu.run(steps: steps)
+            return gpu
+        }
+        let gpu32 = try gpuRun(.float32), gpu16 = try gpuRun(.float16)
 
         // the same scheme in Double on the CPU
         let cx = [0, 1, -1, 0, 0, 1, -1, 1, -1], cy = [0, 0, 0, 1, -1, 1, -1, -1, 1]
@@ -108,18 +114,25 @@ import Foundation
             }}
             swap(&fin, &fout)
         }
-        var diff = 0.0, exact = 0.0
+        var diff32 = 0.0, diff16 = 0.0, exact = 0.0
         let H = Double(ny - 2)
         let mean = (1..<(ny - 1)).reduce(0.0) { $0 + mux[130 + nx * $1] } / H
         for y in 1..<(ny - 1) {
-            let g = Double(gpu.node(130, y).x), c = mux[130 + nx * y]
-            diff = max(diff, abs(g - c))
+            let c = mux[130 + nx * y]
+            diff32 = max(diff32, abs(Double(gpu32.node(130, y).x) - c))
+            diff16 = max(diff16, abs(Double(gpu16.node(130, y).x) - c))
             let eta = (Double(y) - 0.5) / H
             exact = max(exact, abs(c - 6 * mean * eta * (1 - eta)))
         }
-        print(String(format: "single vs double precision: max |Δu| = %.2e of U (%.1e of the scheme's own error, which is %.2e of U)",
-                     diff / U, diff / max(exact, 1e-30), exact / U))
-        #expect(diff / U < 1e-3)
+        for (name, diff) in [("32-bit", diff32), ("16-bit", diff16)] {
+            print(String(format: "%@ storage vs double precision: max |Δu| = %.2e of U (%.1f %% of the scheme's own error, which is %.2e of U)",
+                         name, diff / U, 100 * diff / max(exact, 1e-30), exact / U))
+        }
+        #expect(diff32 / U < 1e-3)
+        // 16-bit storage costs about 0.2 % of U here: twice this laminar channel's tiny scheme error,
+        // but far below the percent-level resolution error of real previews (the cylinder's
+        // Strouhal number moves by 0.3-0.4 % between the two storages, against 2-8 % from 0.165).
+        #expect(diff16 / U < 5e-3, "16-bit storage error \(diff16 / U) of U")
     }
 
     /// The lid-driven cavity at Re = 100, filled from FluidCraft's own cavity case: centreline
@@ -220,15 +233,33 @@ import Foundation
             else if x == 0 { flags[i] = 2; vel[i] = SIMD4(0.08, 0, 0, 0) }
             else if x == nx - 1 { flags[i] = 3 }
         }}}
-        let s = try LiveSolver(lattice: LiveLattice(dimensions: 3, nx: nx, ny: ny, nz: nz, flags: flags, velocity: vel, tau: 0.52))
-        s.run(steps: 50)
-        let t0 = Date()
-        s.run(steps: 500, batch: 100)
-        let dt = Date().timeIntervalSince(t0)
-        let mlups = Double(flags.count) * 500 / dt / 1e6
-        print(String(format: "live preview throughput: %.0f million lattice updates/s (%.0f steps/s on %d nodes)", mlups, 500 / dt, flags.count))
-        let healthy = s.isHealthy
-        #expect(healthy)
-        #expect(mlups > 50)
+        // and a 2D channel of the same size
+        let mx = 1600, my = 768
+        var flags2 = [UInt8](repeating: 0, count: mx * my)
+        var vel2 = [SIMD4<Float>](repeating: .zero, count: flags2.count)
+        for y in 0..<my { for x in 0..<mx {
+            let i = x + mx * y
+            if y == 0 || y == my - 1 { flags2[i] = 1 }
+            else if x == 0 { flags2[i] = 2; vel2[i] = SIMD4(0.08, 0, 0, 0) }
+            else if x == mx - 1 { flags2[i] = 3 }
+        }}
+        let cases = [(LiveLattice(dimensions: 3, nx: nx, ny: ny, nz: nz, flags: flags, velocity: vel, tau: 0.52), "3D"),
+                     (LiveLattice(dimensions: 2, nx: mx, ny: my, nz: 1, flags: flags2, velocity: vel2, tau: 0.52), "2D")]
+        for (lattice, dims) in cases { for storage in [LiveSolver.Storage.float32, .float16] {
+            let s = try LiveSolver(lattice: lattice, storage: storage)
+            s.run(steps: 50)
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let t0 = Date()
+                s.run(steps: 300, batch: 100)
+                best = min(best, Date().timeIntervalSince(t0))
+            }
+            let mlups = Double(lattice.count) * 300 / best / 1e6
+            print(String(format: "live preview throughput, %@ %@ storage: %.0f million lattice updates/s (%.0f steps/s on %d nodes)",
+                         dims, storage == .float16 ? "16-bit" : "32-bit", mlups, 300 / best, lattice.count))
+            let healthy = s.isHealthy
+            #expect(healthy)
+            #expect(mlups > 50)
+        }}
     }
 }

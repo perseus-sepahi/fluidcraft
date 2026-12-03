@@ -1,10 +1,19 @@
 // Metal source for the live preview, compiled when the solver is created.
 //
-// Lattice Boltzmann, regularized BGK collision with a Smagorinsky eddy viscosity, single precision.
+// Lattice Boltzmann, regularized BGK collision with a Smagorinsky eddy viscosity. Arithmetic is
+// single precision; populations are stored either as 32-bit floats or, with FP16 = 1, as 16-bit
+// halves (half the memory traffic, and the step is limited by memory bandwidth). Either way the
+// stored value is the population minus its lattice weight (f - w, zero for fluid at rest), so the
+// small departures from rest that carry the flow keep all the precision; in 16-bit storage it is
+// also scaled by 2^15 to use the exponent range of a half (the "FP16S" format of Lehmann, 2022).
+// Opposite and mirrored directions have the same weight, so W[q] shifts every load of direction q.
 // D2Q9 for 2D cases, D3Q19 for 3D. Populations are stored structure-of-arrays (f[q * n + node])
 // in two buffers that swap every step ("pull" streaming: each fluid node gathers from its
 // neighbours, then collides). Boundary handling happens while pulling: when the neighbour a
 // population comes from is not fluid, the node's flag says what to use instead.
+//
+// Velocity and density ("macro") are written on the last step of a batch, for drawing and reading
+// back, and every step at nodes next to an outlet, whose rule uses the node's previous velocity.
 //
 // Flags: 0 fluid, 1 wall (half-way bounce-back, moving-wall term), 2 inlet (equilibrium at the
 // imposed velocity and the node's own density), 3 outlet (equilibrium at density 1 and the
@@ -15,12 +24,22 @@ enum LiveKernels {
 #include <metal_stdlib>
 using namespace metal;
 
+#if FP16
+typedef half store_t;
+#define LOADF(b, k, w) (float((b)[k]) * 3.0517578125e-5f + (w))
+#define STOREF(b, k, v, w) ((b)[k] = half(((v) - (w)) * 32768.0f))
+#else
+typedef float store_t;
+#define LOADF(b, k, w) ((b)[k] + (w))
+#define STOREF(b, k, v, w) ((b)[k] = (v) - (w))
+#endif
+
 struct Params {
     uint nx, ny, nz, n;
     float tau0;
     float cs2;
     float uScale;
-    uint pad;
+    uint writeMacro;    // 1 on the last step of a batch: the macroscopic values are only needed then
 };
 
 struct RenderParams {
@@ -66,7 +85,7 @@ inline float smagorinskyTau(float tau0, float cs2, float Q, float rho) {
     return 0.5f * (tau0 + sqrt(tau0 * tau0 + 18.0f * 1.41421356f * cs2 * Q / rho));
 }
 
-kernel void initialize(device float* fa [[buffer(0)]], device float* fb [[buffer(1)]],
+kernel void initialize(device store_t* fa [[buffer(0)]], device store_t* fb [[buffer(1)]],
                        device const uchar* flag [[buffer(2)]], device float4* macro [[buffer(3)]],
                        constant Params& P [[buffer(4)]], constant float4& u0 [[buffer(5)]],
                        constant uint& q9 [[buffer(6)]], uint i [[thread_position_in_grid]]) {
@@ -77,18 +96,18 @@ kernel void initialize(device float* fa [[buffer(0)]], device float* fb [[buffer
     if (q9 == 1) {
         for (int q = 0; q < 9; ++q) {
             float v = feq(W2[q], 1.0f, dot(float2(C2[q]), u.xy), uu);
-            fa[q * P.n + i] = v; fb[q * P.n + i] = v;
+            STOREF(fa, q * P.n + i, v, W2[q]); STOREF(fb, q * P.n + i, v, W2[q]);
         }
     } else {
         for (int q = 0; q < 19; ++q) {
             float v = feq(W3[q], 1.0f, dot(float3(C3[q]), u), uu);
-            fa[q * P.n + i] = v; fb[q * P.n + i] = v;
+            STOREF(fa, q * P.n + i, v, W3[q]); STOREF(fb, q * P.n + i, v, W3[q]);
         }
     }
     macro[i] = fluid ? float4(u, 1.0f) : float4(0);
 }
 
-kernel void step2(device const float* fin [[buffer(0)]], device float* fout [[buffer(1)]],
+kernel void step2(device const store_t* fin [[buffer(0)]], device store_t* fout [[buffer(1)]],
                   device const uchar* flag [[buffer(2)]], device const float4* bvel [[buffer(3)]],
                   device const uchar* naxis [[buffer(4)]], device float4* macro [[buffer(5)]],
                   constant Params& P [[buffer(6)]], device const float* sponge [[buffer(7)]],
@@ -96,28 +115,29 @@ kernel void step2(device const float* fin [[buffer(0)]], device float* fout [[bu
     if (i >= P.n) return;
     if (flag[i] != 0) return;
     int x = int(i % P.nx), y = int(i / P.nx);
-    float4 prev = macro[i];
     float f[9];
+    bool nearOutlet = false;
     for (int q = 0; q < 9; ++q) {
         int2 s = int2(x, y) - C2[q];
         uint j = uint(s.x) + P.nx * uint(s.y);
         uchar fj = flag[j];
         if (fj == 0) {
-            f[q] = fin[q * P.n + j];
+            f[q] = LOADF(fin, q * P.n + j, W2[q]);
         } else if (fj == 2) {
             float2 ub = bvel[j].xy * P.uScale;
             f[q] = feq(W2[q], 1.0f, dot(float2(C2[q]), ub), dot(ub, ub));
         } else if (fj == 3) {
-            float2 u = prev.xy, nrm = bvel[j].xy;
+            nearOutlet = true;
+            float2 u = macro[i].xy, nrm = bvel[j].xy;   // the node's velocity last step
             float un = dot(u, nrm);
             if (un < 0.0f) u -= un * nrm;      // an outlet never draws flow back in
             f[q] = feq(W2[q], 1.0f, dot(float2(C2[q]), u), dot(u, u));
         } else if (fj == 4) {
             int r = R2[naxis[j]][q];
-            f[q] = (r == q) ? fin[O2[q] * P.n + i] : fin[r * P.n + i];
+            f[q] = LOADF(fin, ((r == q) ? O2[q] : r) * P.n + i, W2[q]);
         } else {
             float2 uw = bvel[j].xy * P.uScale;
-            f[q] = fin[O2[q] * P.n + i] + 6.0f * W2[q] * dot(float2(C2[q]), uw);
+            f[q] = LOADF(fin, O2[q] * P.n + i, W2[q]) + 6.0f * W2[q] * dot(float2(C2[q]), uw);
         }
     }
     float rho = 0.0f; float2 u = float2(0);
@@ -138,12 +158,12 @@ kernel void step2(device const float* fin [[buffer(0)]], device float* fout [[bu
     for (int q = 0; q < 9; ++q) {
         float2 c = float2(C2[q]);
         float fneq = 4.5f * W2[q] * ((c.x * c.x - 1.0f/3.0f) * pxx + (c.y * c.y - 1.0f/3.0f) * pyy + 2.0f * c.x * c.y * pxy);
-        fout[q * P.n + i] = fe[q] + (1.0f - om) * fneq;
+        STOREF(fout, q * P.n + i, fe[q] + (1.0f - om) * fneq, W2[q]);
     }
-    macro[i] = float4(u, 0.0f, rho);
+    if (P.writeMacro != 0 || nearOutlet) macro[i] = float4(u, 0.0f, rho);
 }
 
-kernel void step3(device const float* fin [[buffer(0)]], device float* fout [[buffer(1)]],
+kernel void step3(device const store_t* fin [[buffer(0)]], device store_t* fout [[buffer(1)]],
                   device const uchar* flag [[buffer(2)]], device const float4* bvel [[buffer(3)]],
                   device const uchar* naxis [[buffer(4)]], device float4* macro [[buffer(5)]],
                   constant Params& P [[buffer(6)]], device const float* sponge [[buffer(7)]],
@@ -151,28 +171,29 @@ kernel void step3(device const float* fin [[buffer(0)]], device float* fout [[bu
     if (i >= P.n) return;
     if (flag[i] != 0) return;
     int x = int(i % P.nx), y = int((i / P.nx) % P.ny), z = int(i / (P.nx * P.ny));
-    float4 prev = macro[i];
     float f[19];
+    bool nearOutlet = false;
     for (int q = 0; q < 19; ++q) {
         int3 s = int3(x, y, z) - C3[q];
         uint j = uint(s.x) + P.nx * (uint(s.y) + P.ny * uint(s.z));
         uchar fj = flag[j];
         if (fj == 0) {
-            f[q] = fin[q * P.n + j];
+            f[q] = LOADF(fin, q * P.n + j, W3[q]);
         } else if (fj == 2) {
             float3 ub = bvel[j].xyz * P.uScale;
             f[q] = feq(W3[q], 1.0f, dot(float3(C3[q]), ub), dot(ub, ub));
         } else if (fj == 3) {
-            float3 u = prev.xyz, nrm = bvel[j].xyz;
+            nearOutlet = true;
+            float3 u = macro[i].xyz, nrm = bvel[j].xyz;   // the node's velocity last step
             float un = dot(u, nrm);
             if (un < 0.0f) u -= un * nrm;      // an outlet never draws flow back in
             f[q] = feq(W3[q], 1.0f, dot(float3(C3[q]), u), dot(u, u));
         } else if (fj == 4) {
             int r = R3[naxis[j]][q];
-            f[q] = (r == q) ? fin[O3[q] * P.n + i] : fin[r * P.n + i];
+            f[q] = LOADF(fin, ((r == q) ? O3[q] : r) * P.n + i, W3[q]);
         } else {
             float3 uw = bvel[j].xyz * P.uScale;
-            f[q] = fin[O3[q] * P.n + i] + 6.0f * W3[q] * dot(float3(C3[q]), uw);
+            f[q] = LOADF(fin, O3[q] * P.n + i, W3[q]) + 6.0f * W3[q] * dot(float3(C3[q]), uw);
         }
     }
     float rho = 0.0f; float3 u = float3(0);
@@ -195,9 +216,9 @@ kernel void step3(device const float* fin [[buffer(0)]], device float* fout [[bu
         float3 c = float3(C3[q]);
         float fneq = 4.5f * W3[q] * ((c.x * c.x - 1.0f/3.0f) * pxx + (c.y * c.y - 1.0f/3.0f) * pyy + (c.z * c.z - 1.0f/3.0f) * pzz
                                      + 2.0f * (c.x * c.y * pxy + c.x * c.z * pxz + c.y * c.z * pyz));
-        fout[q * P.n + i] = fe[q] + (1.0f - om) * fneq;
+        STOREF(fout, q * P.n + i, fe[q] + (1.0f - om) * fneq, W3[q]);
     }
-    macro[i] = float4(u, rho);
+    if (P.writeMacro != 0 || nearOutlet) macro[i] = float4(u, rho);
 }
 
 // ---- drawing a slice

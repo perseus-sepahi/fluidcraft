@@ -25,9 +25,17 @@ public final class LiveSolver: @unchecked Sendable {
 
     public struct SolverError: Error, CustomStringConvertible { public var description: String }
 
+    /// How the populations are kept in GPU memory. Arithmetic is 32-bit either way; 16-bit storage
+    /// halves the memory a step reads and writes (the step is limited by memory bandwidth) and the
+    /// memory a lattice needs.
+    public enum Storage: Sendable {
+        case float32, float16
+        var bytes: Int { self == .float16 ? 2 : 4 }
+    }
+
     struct Params {
         var nx: UInt32, ny: UInt32, nz: UInt32, n: UInt32
-        var tau0: Float, cs2: Float, uScale: Float, pad: UInt32 = 0
+        var tau0: Float, cs2: Float, uScale: Float, writeMacro: UInt32 = 1
     }
 
     struct RenderParams {
@@ -50,6 +58,7 @@ public final class LiveSolver: @unchecked Sendable {
     /// Per node: velocity (lattice axes) and density; density 0 marks a non-fluid node.
     public let macro: MTLBuffer
     let q: Int
+    public let storage: Storage
 
     /// Multiplies every boundary velocity (the inlet-speed slider).
     public var speedScale: Float = 1
@@ -60,14 +69,17 @@ public final class LiveSolver: @unchecked Sendable {
     public var smagorinsky: Float = 0.15
     public private(set) var steps = 0
 
-    public init(lattice: LiveLattice, device: MTLDevice? = nil) throws {
+    public init(lattice: LiveLattice, storage: Storage = .float16, device: MTLDevice? = nil) throws {
         guard let dev = device ?? MTLCreateSystemDefaultDevice() else { throw SolverError(description: "This Mac has no Metal GPU.") }
         precondition(MemoryLayout<Params>.size == 32 && MemoryLayout<RenderParams>.size == 96, "Metal parameter layout changed")
         self.lattice = lattice
+        self.storage = storage
         self.device = dev
         guard let queue = dev.makeCommandQueue() else { throw SolverError(description: "Could not create a Metal command queue.") }
         self.queue = queue
-        let lib = try dev.makeLibrary(source: LiveKernels.source, options: nil)
+        let options = MTLCompileOptions()
+        options.preprocessorMacros = ["FP16": NSNumber(value: storage == .float16 ? 1 : 0)]
+        let lib = try dev.makeLibrary(source: LiveKernels.source, options: options)
         func pipeline(_ name: String) throws -> MTLComputePipelineState {
             guard let f = lib.makeFunction(name: name) else { throw SolverError(description: "Missing Metal function \(name).") }
             return try dev.makeComputePipelineState(function: f)
@@ -83,8 +95,8 @@ public final class LiveSolver: @unchecked Sendable {
             }
             return b
         }
-        fA = try buffer(n * q * 4)
-        fB = try buffer(n * q * 4)
+        fA = try buffer(n * q * storage.bytes)
+        fB = try buffer(n * q * storage.bytes)
         flagBuffer = try buffer(n)
         velocityBuffer = try buffer(n * 16)
         axisBuffer = try buffer(n)
@@ -140,6 +152,7 @@ public final class LiveSolver: @unchecked Sendable {
         e.setBuffer(spongeBuffer, offset: 0, index: 7)
         for k in 0..<n {
             var p = params(atStep: steps + k)
+            p.writeMacro = k == n - 1 ? 1 : 0     // velocity and density for drawing and reading back
             e.setBytes(&p, length: MemoryLayout<Params>.size, index: 6)
             e.setBuffer(fA, offset: 0, index: 0); e.setBuffer(fB, offset: 0, index: 1)
             dispatch1D(e, stepPipeline)
