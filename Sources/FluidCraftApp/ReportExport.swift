@@ -59,8 +59,10 @@ extension Workspace {
 }
 
 enum ReportHTML {
+    /// Escapes text for HTML element content and quoted attribute values.
     static func esc(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
     }
     static func num(_ v: Double) -> String { v.isFinite ? String(format: "%.5g", v) : "–" }
 
@@ -193,7 +195,7 @@ enum ReportHTML {
         if !pictures.isEmpty {
             b += "<h2>Pictures</h2>"
             for p in pictures {
-                b += "<figure><img alt=\"\(esc(p.title))\" src=\"data:image/png;base64,\(p.png.base64EncodedString())\"><figcaption>\(esc(p.title))\(ws.resultTime.map { " · " + ws.timeLabel($0) } ?? "")</figcaption></figure>"
+                b += "<figure><img alt=\"\(esc(p.title))\" src=\"data:image/png;base64,\(p.png.base64EncodedString())\"><figcaption>\(esc(p.title))\(ws.resultTime.map { " · " + esc(ws.timeLabel($0)) } ?? "")</figcaption></figure>"
             }
         }
         if !ws.dmdModes.isEmpty {
@@ -232,7 +234,10 @@ enum ReportHTML {
 
     func write(html: String, to url: URL, done: @escaping (Error?) -> Void) {
         let frame = NSRect(x: 0, y: 0, width: 820, height: 1100)
-        let w = WKWebView(frame: frame)
+        // the report has no scripts: run none, whatever text from the case ends up in it
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let w = WKWebView(frame: frame, configuration: config)
         let win = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.contentView = w
         w.navigationDelegate = self

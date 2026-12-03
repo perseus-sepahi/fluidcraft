@@ -102,6 +102,18 @@ public struct NoiseSpectrum: Sendable, Equatable, Identifiable {
 }
 
 public enum FoamNoiseRun {
+    /// A time folder name OpenFOAM writes: digits, one point, an exponent.
+    static func isPlainTime(_ n: String) -> Bool {
+        !n.isEmpty && n.allSatisfy { $0.isASCII && ($0.isNumber || ".eE+-".contains($0)) } && Double(n) != nil
+    }
+    /// Curle's recording files: observer<n>.dat (or without the extension).
+    static func isObserverFile(_ n: String) -> Bool {
+        guard n.hasPrefix("observer") else { return false }
+        var rest = n.dropFirst(8)
+        if rest.hasSuffix(".dat") { rest = rest.dropLast(4) }
+        return !rest.isEmpty && rest.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     /// After a run with Curle observers: write system/noiseDict for the recorded samples, run
     /// OpenFOAM's `noise` (pointNoise, Hanning windows with 50 % overlap) and read the spectra.
     public static func run(caseDirectory dir: URL, setup: CaseSetup, environment env: FoamEnvironment,
@@ -109,10 +121,12 @@ public enum FoamNoiseRun {
         let noise = setup.openfoam.postProcessing.noise
         let fm = FileManager.default
         let root = dir.appendingPathComponent("postProcessing/curle")
-        let times = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).compactMap { n in Double(n).map { (n, $0) } }.sorted { $0.1 < $1.1 }
+        // Names go into system/noiseDict, which OpenFOAM parses (where #codeStream and similar can run
+        // code), so only plain names are accepted: a numeric time folder and observer<n>.dat files.
+        let times = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter(isPlainTime).compactMap { n in Double(n).map { (n, $0) } }.sorted { $0.1 < $1.1 }
         guard let t = times.first else { log("Noise: no Curle recordings were written (is the run transient, with observers?)."); return [] }
         let files = ((try? fm.contentsOfDirectory(atPath: root.appendingPathComponent(t.0).path)) ?? [])
-            .filter { $0.hasPrefix("observer") }.sorted { (Int($0.dropFirst(8).prefix { $0.isNumber }) ?? 0) < (Int($1.dropFirst(8).prefix { $0.isNumber }) ?? 0) }
+            .filter(isObserverFile).sorted { (Int($0.dropFirst(8).prefix { $0.isNumber }) ?? 0) < (Int($1.dropFirst(8).prefix { $0.isNumber }) ?? 0) }
         guard let first = files.first, let text = try? String(contentsOf: root.appendingPathComponent(t.0).appendingPathComponent(first), encoding: .utf8) else {
             log("Noise: no observer files in postProcessing/curle/\(t.0)."); return []
         }

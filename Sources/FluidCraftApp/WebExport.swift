@@ -60,7 +60,7 @@ enum WebSceneExport {
         let json = "{" + data.map { "\"\($0.key)\":\"\($0.value)\"" }.joined(separator: ",") + String(format: ",\"min\":%.9g,\"max\":%.9g,\"bands\":%d,\"twoD\":%d,\"lo\":[%.9g,%.9g,%.9g],\"hi\":[%.9g,%.9g,%.9g]}",
             sc.range.lowerBound, sc.range.upperBound, sc.bands, sc.twoDimensionalAxis ?? -1, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)
         let stops = sc.colormap.stops.map { String(format: "rgb(%d,%d,%d)", Int($0.x * 255), Int($0.y * 255), Int($0.z * 255)) }.joined(separator: ",")
-        func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+        func esc(_ s: String) -> String { ReportHTML.esc(s) }
         let field = esc(sc.colorField ?? "")
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

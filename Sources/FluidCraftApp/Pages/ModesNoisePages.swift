@@ -17,7 +17,10 @@ extension Workspace {
     /// Run OpenFOAM's noise utility again on the recordings of the last run (e.g. after a change of
     /// observers' analysis settings), without solving again.
     func recomputeNoise() {
+        // the same approval as a run: the case may come from someone else
+        guard approveFoamContent() else { return }
         let dir = resultsCaseDirectory, s = setup
+        do { try FoamLocations.validate(dir) } catch { log("\(error)", .error); return }
         log("Computing noise spectra from the recordings in \(dir.path)…")
         DispatchQueue.global(qos: .userInitiated).async {
             do {

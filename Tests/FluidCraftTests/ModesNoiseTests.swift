@@ -26,6 +26,16 @@ import Foundation
         #expect(m[0].isSustained && m[2].isSustained && !m[1].isSustained)
     }
 
+    /// Only plain names reach system/noiseDict, which OpenFOAM parses and could run code from.
+    @Test func noiseDictOnlyTakesPlainNames() {
+        for ok in ["0", "80", "1e-05", "2.5"] { #expect(FoamNoiseRun.isPlainTime(ok), "\(ok)") }
+        for bad in ["nan", "inf", "0;", "1\"", "80 #codeStream", ""] { #expect(!FoamNoiseRun.isPlainTime(bad), "\(bad)") }
+        for ok in ["observer0.dat", "observer12.dat", "observer3"] { #expect(FoamNoiseRun.isObserverFile(ok), "\(ok)") }
+        for bad in ["observer0.dat\"", "observer#codeStream", "observer1.dat;", "observer.dat", "observerA.dat", "x.dat"] {
+            #expect(!FoamNoiseRun.isObserverFile(bad), "\(bad)")
+        }
+    }
+
     /// A pure tone through OpenFOAM's noise utility, as FluidCraft drives it: the peak lands on the
     /// tone and the overall level is the tone's (rms pressure re 20 µPa).
     @Test(.enabled(if: hasOpenFOAM)) func noiseOfAToneHasItsLevel() throws {
