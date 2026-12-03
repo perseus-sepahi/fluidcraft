@@ -1,5 +1,17 @@
 # FluidCraft launch record
 
+## 1.1.1 — 2 December 2026
+
+Live Preview about twice as fast: populations stored as 16-bit halves (f − w, scaled by 2¹⁵; arithmetic
+stays 32-bit) and velocity/density written only when drawn or next to outlets. 3D 767 → 1,470 million
+lattice updates/s on an M3 Pro; cylinder Strouhal number 0.1523 → 0.1528 (published 0.164–0.166).
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.1.1 (25) | GitHub release `v1.1.1`: `FluidCraft.dmg` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.1.1
+
 ## 1.1 — 1 December 2026
 
 Live Preview on the GPU (lattice Boltzmann in Metal), wall shear / y⁺ / wall heat flux computed at
