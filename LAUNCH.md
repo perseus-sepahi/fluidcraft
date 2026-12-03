@@ -1,5 +1,20 @@
 # FluidCraft launch record
 
+## 1.2 — 2 December 2026
+
+Saved-time bar and MP4 movies; PDF/HTML report and interactive 3D web page; run comparison, grid
+convergence index (Celik et al. 2008), parameter sweeps, flow modes (OpenFOAM DMD) and far-field
+noise (Curle + noise); checkMesh-limit cells in red and surfaceCheck before snappyHexMesh; box
+overlays and Draw in View; OpenFOAM started from the live preview's flow. A first notarized build
+(27) was not published: an automated security review found that crafted recording file names could
+reach system/noiseDict and that the report's escaping missed quotes; fixed in build 28.
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.2 (28) | GitHub release `v1.2`: `FluidCraft.dmg` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.2
+
 ## 1.1.1 — 2 December 2026
 
 Live Preview about twice as fast: populations stored as 16-bit halves (f − w, scaled by 2¹⁵; arithmetic
