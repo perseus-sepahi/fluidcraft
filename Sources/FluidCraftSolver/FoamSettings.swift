@@ -370,6 +370,46 @@ public struct FoamIsoSurface: Codable, Sendable, Equatable, Identifiable {
     public init(name: String = "iso1") { self.name = name }
 }
 
+/// Dynamic mode decomposition of a transient run (OpenFOAM's DMD function object, STDMD):
+/// the flow's dominant oscillating patterns and their frequencies.
+public struct FoamDMD: Codable, Sendable, Equatable {
+    public var enabled = false
+    /// "U" or "p".
+    public var field = "U"
+    public var modes = 6
+    /// Start after the start-up transient [s].
+    public var timeStart = 0.0
+    /// A snapshot every this many time steps.
+    public var everySteps = 5
+    public init() {}
+    private enum K: String, CodingKey { case enabled, field, modes, timeStart, everySteps }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self), z = FoamDMD()
+        enabled = c.lenient(.enabled, z.enabled); field = c.lenient(.field, z.field); modes = c.lenient(.modes, z.modes)
+        timeStart = c.lenient(.timeStart, z.timeStart); everySteps = c.lenient(.everySteps, z.everySteps)
+    }
+}
+
+/// Far-field noise of a transient run: OpenFOAM's Curle function object records the sound
+/// pressure at observer points, then the `noise` utility turns it into spectra.
+public struct FoamNoise: Codable, Sendable, Equatable {
+    public var enabled = false
+    /// Patches that radiate sound; empty = every wall.
+    public var patches: [String] = []
+    /// Microphone positions [m].
+    public var observers: [[Double]] = []
+    public var speedOfSound = 343.0
+    /// Start recording after the start-up transient [s].
+    public var timeStart = 0.0
+    public init() {}
+    private enum K: String, CodingKey { case enabled, patches, observers, speedOfSound, timeStart }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self), z = FoamNoise()
+        enabled = c.lenient(.enabled, z.enabled); patches = c.lenient(.patches, z.patches); observers = c.lenient(.observers, z.observers)
+        speedOfSound = c.lenient(.speedOfSound, z.speedOfSound); timeStart = c.lenient(.timeStart, z.timeStart)
+    }
+}
+
 public struct FoamPostProcessing: Codable, Sendable, Equatable {
     /// Derived-field function objects run on the solution (OpenFOAM function names).
     public var functions: [String] = []
@@ -391,11 +431,13 @@ public struct FoamPostProcessing: Codable, Sendable, Equatable {
     public var heatTransferCoeff = FoamHeatTransferCoeff()
     /// Python scripts run on the solution through FluidCraft's `fluidcraft_post` module.
     public var scripts: [FoamPostScript] = []
+    public var dmd = FoamDMD()
+    public var noise = FoamNoise()
     public init() {}
 
     private enum K: String, CodingKey {
         case functions, lineSamples, isoSurfaces, streamlineSeedStart, streamlineSeedEnd, streamlineSeeds, exportVTK, exportEnsight, afterSolve
-        case expressionFields, histograms, heatTransferCoeff, scripts
+        case expressionFields, histograms, heatTransferCoeff, scripts, dmd, noise
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self), z = FoamPostProcessing()
@@ -405,6 +447,7 @@ public struct FoamPostProcessing: Codable, Sendable, Equatable {
         exportEnsight = c.lenient(.exportEnsight, false); afterSolve = c.lenient(.afterSolve, true)
         expressionFields = c.lenient(.expressionFields, []); histograms = c.lenient(.histograms, [])
         heatTransferCoeff = c.lenient(.heatTransferCoeff, z.heatTransferCoeff); scripts = c.lenient(.scripts, [])
+        dmd = c.lenient(.dmd, z.dmd); noise = c.lenient(.noise, z.noise)
     }
     public func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: K.self)
@@ -413,6 +456,7 @@ public struct FoamPostProcessing: Codable, Sendable, Equatable {
         try c.encode(streamlineSeeds, forKey: .streamlineSeeds); try c.encode(exportVTK, forKey: .exportVTK); try c.encode(exportEnsight, forKey: .exportEnsight)
         try c.encode(afterSolve, forKey: .afterSolve); try c.encode(expressionFields, forKey: .expressionFields); try c.encode(histograms, forKey: .histograms)
         try c.encode(heatTransferCoeff, forKey: .heatTransferCoeff); try c.encode(scripts, forKey: .scripts)
+        try c.encode(dmd, forKey: .dmd); try c.encode(noise, forKey: .noise)
     }
 
     /// Function objects offered in the app (each runs through `<solver> -postProcess`).

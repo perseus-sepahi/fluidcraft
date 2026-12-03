@@ -29,7 +29,7 @@ public struct MeshQualityReport: Sendable, Codable {
         s += String(format: "Volume statistics: min %.6e m3, max %.6e m3, total %.6e m3\n", minVolume, maxVolume, totalVolume)
         s += String(format: "Orthogonal quality: min %.6f, mean %.6f (%d cells < 0.01)\n",
                     minOrthogonalQuality, meanOrthogonalQuality, poorCells)
-        s += String(format: "Maximum aspect ratio: %.4g\n", maxAspectRatio)
+        s += String(format: "Maximum aspect ratio (Fluent definition): %.4g\n", maxAspectRatio)
         s += String(format: "Maximum non-orthogonality: %.2f deg\n", maxNonOrthogonality)
         if negativeVolumes > 0 { s += "ERROR: \(negativeVolumes) cells with non-positive volume\n" }
         if invertedFacePyramids > 0 { s += "ERROR: \(invertedFacePyramids) faces with inverted pyramids (folded cells)\n" }

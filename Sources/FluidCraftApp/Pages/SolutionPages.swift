@@ -181,6 +181,15 @@ struct InitializationPage: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("From the Live Preview") {
+                HStack {
+                    Button("Use the Live Preview's Flow") { ws.initializeFromLivePreview() }
+                        .disabled(ws.isRunning || ws.live.solver == nil)
+                    if ws.liveInitial { Label("In use", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption) }
+                }
+                Text("Starts OpenFOAM from the GPU preview's velocity and pressure instead of the values below, so a transient run skips most of its start-up. Run the Live Preview until the flow looks developed first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if ws.setup.initialization.method == .standard {
                 Section("Initial Values") {
                     if let m = ws.mesh {

@@ -39,6 +39,15 @@ struct SurfacesPage: View {
                 default:
                     Picker("Field", selection: $isoField) { ForEach(ws.availableFields(), id: \.self) { Text($0).tag($0) } }
                     NumberField(label: "Iso-value", value: $isoValue)
+                    if let r = isoRange {
+                        HStack {
+                            Text("Range \(Quantity.format(r.lowerBound)) … \(Quantity.format(r.upperBound))").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Use Middle") { isoValue = (r.lowerBound + r.upperBound) / 2 }.controlSize(.small)
+                        }
+                    } else if ws.post == nil {
+                        Text("Iso-surfaces need a solution: run or load results first.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 TextField("Name (optional)", text: $name)
                 Button("Create") { create() }.disabled(ws.mesh == nil)
@@ -46,6 +55,12 @@ struct SurfacesPage: View {
         }
         .formStyle(.grouped)
     }
+    /// The field's range over the mesh nodes, so the iso-value is not a guess.
+    var isoRange: ClosedRange<Double>? {
+        guard let v = ws.post?.nodeValues(isoField), let lo = v.min(), let hi = v.max(), lo.isFinite, hi.isFinite else { return nil }
+        return lo...hi
+    }
+
     func create() {
         let def: SurfaceDefinition
         var label = name

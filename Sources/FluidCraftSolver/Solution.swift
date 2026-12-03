@@ -30,6 +30,8 @@ public final class Solution: @unchecked Sendable {
     public internal(set) var residuals = ResidualHistory()
     public internal(set) var reportHistory = ReportHistory()
     public var log: (String) -> Void = { _ in }
+    /// Cell fields read from OpenFOAM that FluidCraft only displays (e.g. DMD modes).
+    public var extraFields: [String: [Double]] = [:]
     var _locator: CellLocator? = nil
 
     public var iteration: Int { state.iteration }
@@ -249,6 +251,7 @@ public final class Solution: @unchecked Sendable {
             if let v = e.scalars[sc.name], v.count == n { st.scalars[i] = v }
         }
         if let rho = e.rho, rho.count == n { st.rho = rho; updateProperties(keepDensity: true) } else { updateProperties() }
+        extraFields = e.extra.filter { $0.value.count == n }
         fillBoundaryValues()
         if let v = e.bU, v.count == nB { st.bU = v }
         if let v = e.bP, v.count == nB { st.bP = v }
@@ -283,6 +286,17 @@ public final class Solution: @unchecked Sendable {
 
     /// Initial fields (FluidCraft's standard initialization) as a solution, for display and for
     /// writing nonuniform `0/` fields.
+    /// Replace the velocity and pressure (e.g. with the live preview's flow) and refresh the
+    /// boundary values; other fields keep their initial values.
+    public func adoptFlow(u: [Vec3], p: [Double]) {
+        guard u.count == mesh.nCells, p.count == mesh.nCells else { return }
+        state.u = u
+        state.p = p
+        // a developed flow, not an initialization: OpenFOAM must start from it as it is (no potentialFoam)
+        state.isInitialization = false
+        fillBoundaryValues()
+    }
+
     public func loadInitialFields() {
         InitialFields.fill(self)
         updateProperties()

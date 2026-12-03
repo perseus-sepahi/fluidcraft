@@ -202,7 +202,7 @@ enum FoamCHTWriter {
 
         """
         if o.checkMesh { allrun += "for r in \(report.regions.joined(separator: " ")); do runApplication -s $r checkMesh -region $r -constant; done\n" }
-        if cores > 1 { allrun += "runApplication decomposePar -allRegions -force\nrunParallel $(getApplication)\nrunApplication reconstructPar -allRegions -latestTime\n" }
+        if cores > 1 { allrun += "runApplication decomposePar -allRegions -force\nrunParallel $(getApplication)\nrunApplication reconstructPar -allRegions\(app.isTransient ? "" : " -latestTime")\n" }
         else { allrun += "runApplication $(getApplication)\n" }
         allrun += "touch case.foam\n"
         try put("Allrun", allrun)

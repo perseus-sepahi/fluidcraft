@@ -34,9 +34,16 @@ Homebrew), or shows where to download them.
   import of Fluent, Gmsh and OpenFOAM meshes through OpenFOAM's own converters.
 - **Live preview on the GPU**: the flow of the case you are setting up, computed on the Mac's
   GPU many times a second (a lattice Boltzmann solver in Metal), so you see where it goes and
-  whether it sheds vortices before starting an OpenFOAM run.
-- **Results** in the app: contours, vectors, pathlines, cut planes, XY plots, forces and flow
-  reports, plus one-click export to ParaView.
+  whether it sheds vortices before starting an OpenFOAM run, and can start OpenFOAM from it.
+- **Results** in the app: contours, vectors, pathlines, cut planes, iso-surfaces, XY plots, forces
+  and flow reports; step through and play the saved times of a transient run and write them to a
+  movie; one-click export to ParaView.
+- **Reports and sharing**: a PDF or HTML report of the case (setup, mesh quality, residuals,
+  monitors, pictures), and the 3D view as an interactive web page that opens in any browser.
+- **Studies**: compare two runs field by field (also on different meshes), grid convergence
+  index from three meshes, parameter sweeps, flow modes (DMD) and far-field noise (Curle).
+- **Mesh checks**: the cells over checkMesh's limits shown in red in the 3D view, and
+  OpenFOAM's surface check on CAD before snappyHexMesh.
 - **Python scripts** for your own post-processing, **physics-informed neural networks**
   (PyTorch), and an optional **AI assistant** for questions about the open case.
 - **Tutorials and a validation suite** that solve published benchmarks and compare the results.

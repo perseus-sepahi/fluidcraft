@@ -189,6 +189,7 @@ struct GraphicsArea: View {
                         }
                     } else {
                         GraphicsOverlay(scene: ws.scene)
+                        BoxDrawHint(ws: ws)
                     }
                 } else if ws.graphicsTab == .live {
                     LivePreviewView(ws: ws, model: ws.live)
@@ -200,12 +201,16 @@ struct GraphicsArea: View {
                     ResidualChart(history: ws.residuals).padding()
                         .background(Color(nsColor: .textBackgroundColor))
                 } else if ws.graphicsTab == .reports {
-                    ReportCharts(history: ws.reportHistory, transient: ws.setup.general.time == .transient).padding()
+                    ReportCharts(history: ws.reportHistory, transient: ws.setup.general.time == .transient, other: ws.comparison?.reports).padding()
                         .background(Color(nsColor: .textBackgroundColor))
                 } else {
                     XYChart(data: ws.xyPlot).padding()
                         .background(Color(nsColor: .textBackgroundColor))
                 }
+            }
+            if ws.graphicsTab == .viewport && ws.hasResults && (ws.resultTimes.count > 1 || ws.movieProgress != nil) {
+                Divider()
+                TimeBar(ws: ws)
             }
         }
     }
@@ -354,6 +359,8 @@ struct ResidualChart: View {
 struct ReportCharts: View {
     var history: ReportHistory
     var transient: Bool
+    /// Another run's monitors, drawn dashed under the same names (Compare Runs).
+    var other: ReportHistory? = nil
     var body: some View {
         if history.names.isEmpty {
             ContentUnavailableView("No Report Definitions Plotted", systemImage: "chart.line.uptrend.xyaxis",
@@ -364,15 +371,26 @@ struct ReportCharts: View {
                     ForEach(history.names, id: \.self) { name in
                         let s = history.series(name)
                         VStack(alignment: .leading) {
+                            let o = other?.names.contains(name) == true ? other!.series(name) : []
                             HStack {
                                 Text(name).font(.headline)
                                 Spacer()
                                 if let last = s.last { Text(String(format: "%.6g", last.1)).font(.system(.body, design: .monospaced)) }
+                                if let last = o.last { Text(String(format: "other run %.6g", last.1)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary) }
                             }
-                            let stride = max(1, s.count / 1500)
-                            Chart(Array(s.enumerated().filter { $0.offset % stride == 0 }.map(\.element).enumerated()), id: \.offset) { _, p in
-                                LineMark(x: .value(transient ? "Flow time" : "Iteration", p.0), y: .value(name, p.1))
+                            let stride = max(1, s.count / 1500), ostride = max(1, o.count / 1500)
+                            Chart {
+                                ForEach(Array(s.enumerated().filter { $0.offset % stride == 0 }.map(\.element).enumerated()), id: \.offset) { _, p in
+                                    LineMark(x: .value(transient ? "Flow time" : "Iteration", p.0), y: .value(name, p.1), series: .value("run", "this run"))
+                                        .foregroundStyle(by: .value("run", "this run"))
+                                }
+                                ForEach(Array(o.enumerated().filter { $0.offset % ostride == 0 }.map(\.element).enumerated()), id: \.offset) { _, p in
+                                    LineMark(x: .value(transient ? "Flow time" : "Iteration", p.0), y: .value(name, p.1), series: .value("run", "other run"))
+                                        .foregroundStyle(by: .value("run", "other run"))
+                                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [5, 3]))
+                                }
                             }
+                            .chartLegend(o.isEmpty ? .hidden : .automatic)
                             .chartYScale(domain: .automatic(includesZero: false))
                             .chartXAxisLabel(transient ? "Flow Time (s)" : "Iterations")
                             .frame(height: 180)

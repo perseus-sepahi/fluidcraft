@@ -60,6 +60,19 @@ struct Camera {
         return (centre - forward * dist, right, up, forward)
     }
 
+    /// The world point under a screen position (normalised device coordinates, -1…1), on the plane
+    /// through the view centre facing the camera; and the viewing direction.
+    func unproject(ndc: SIMD2<Float>, aspect: Float) -> (point: SIMD3<Float>, forward: SIMD3<Float>) {
+        let (eye, r, u, f) = basis()
+        let dist = radius * 3
+        if orthographic {
+            let h = radius * 1.1 / zoom, w = h * aspect
+            return (eye + f * dist + r * ndc.x * w + u * ndc.y * h, f)
+        }
+        let ys = 1 / tan(0.6 / zoom * 0.5), xs = ys / aspect
+        return (eye + dist * (f + r * (ndc.x / xs) + u * (ndc.y / ys)), f)
+    }
+
     func viewMatrix() -> simd_float4x4 {
         let (eye, r, u, f) = basis()
         return simd_float4x4(rows: [
@@ -137,11 +150,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     var bgPipeline: MTLRenderPipelineState!
     var depthState: MTLDepthStencilState!
     var depthNoWrite: MTLDepthStencilState!
+    var depthAlways: MTLDepthStencilState!
     var sampler: MTLSamplerState!
     var cmapTexture: MTLTexture?
     var objects: [GPUObject] = []
     var flatObjects: [GPUObject] = []
     var lineObjects: [GPUObject] = []
+    var highlightObjects: [GPUObject] = []
+    var overlayObjects: [GPUObject] = []
     var camera = Camera()
     var scene = SceneContent()
     var sceneVersion = UUID()
@@ -238,6 +254,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         ds2.depthCompareFunction = .lessEqual
         ds2.isDepthWriteEnabled = false
         depthNoWrite = d.makeDepthStencilState(descriptor: ds2)
+        let ds3 = MTLDepthStencilDescriptor()
+        ds3.depthCompareFunction = .always
+        ds3.isDepthWriteEnabled = false
+        depthAlways = d.makeDepthStencilState(descriptor: ds3)
         let sd = MTLSamplerDescriptor()
         sd.minFilter = .linear; sd.magFilter = .linear
         sd.sAddressMode = .clampToEdge
@@ -258,6 +278,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         objects = sc.surfaces.compactMap { GPUObject(device: device, surface: $0, flat: false) }
         flatObjects = sc.flatSurfaces.compactMap { GPUObject(device: device, surface: $0, flat: true) }
         lineObjects = sc.lines.compactMap { GPUObject(device: device, lines: $0) }
+        highlightObjects = sc.highlightSurfaces.compactMap { GPUObject(device: device, surface: $0, flat: true) }
+        overlayObjects = sc.overlayLines.compactMap { GPUObject(device: device, lines: $0) }
         setColormap(sc.colormap)
         showEdges = sc.showEdges
         if refit { camera.fit(sc.bounds, twoD: sc.twoDimensionalAxis) }
@@ -373,6 +395,41 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
             enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
             enc.drawIndexedPrimitives(type: .line, indexCount: o.segmentCount, indexType: .uint32, indexBuffer: s, indexBufferOffset: 0)
+        }
+        // problem cells: red, edges in dark red. In 3D they are drawn through the walls (an X-ray
+        // view), since bad cells usually sit inside the volume; in 2D they lie on the visible plane.
+        if !highlightObjects.isEmpty {
+            enc.setDepthBias(-4, slopeScale: -4, clamp: 0)
+            if scene.twoDimensionalAxis == nil { enc.setDepthStencilState(depthAlways) }
+            for o in highlightObjects {
+                guard let tri = o.triangles else { continue }
+                bind(o)
+                var u = uniforms(flat: SIMD4(0.92, 0.16, 0.12, 0.9), mode: 0, lit: lit)
+                enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
+                enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: o.triangleCount, indexType: .uint32, indexBuffer: tri, indexBufferOffset: 0)
+                if let e = o.edges {
+                    var ue = uniforms(flat: SIMD4(0.45, 0.02, 0.02, 1), mode: 0, lit: false)
+                    enc.setVertexBytes(&ue, length: MemoryLayout<Uniforms>.stride, index: 3)
+                    enc.setFragmentBytes(&ue, length: MemoryLayout<Uniforms>.stride, index: 3)
+                    enc.drawIndexedPrimitives(type: .line, indexCount: o.edgeCount, indexType: .uint32, indexBuffer: e, indexBufferOffset: 0)
+                }
+            }
+            enc.setDepthBias(0, slopeScale: 0, clamp: 0)
+            enc.setDepthStencilState(depthState)
+        }
+        // boxes being edited: drawn through the geometry so they are never hidden
+        if !overlayObjects.isEmpty {
+            enc.setDepthStencilState(depthAlways)
+            for o in overlayObjects {
+                guard let s = o.segments else { continue }
+                bind(o)
+                var u = uniforms(flat: SIMD4(1.0, 0.55, 0.0, 1), mode: 0, lit: false)
+                enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
+                enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 3)
+                enc.drawIndexedPrimitives(type: .line, indexCount: o.segmentCount, indexType: .uint32, indexBuffer: s, indexBufferOffset: 0)
+            }
+            enc.setDepthStencilState(depthState)
         }
         // axis triad in the lower-left corner
         if showTriad, let t = triad, let seg = t.segments {

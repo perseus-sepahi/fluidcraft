@@ -253,7 +253,7 @@ struct MeshGenerationPage: View {
                     .disabled(cadPath.isEmpty || ws.isMeshing || !GmshDriver.isAvailable)
                 }
             } else {
-                SnappySettingsSection(snappy: $snappy, external: cadExternal)
+                SnappySettingsSection(snappy: $snappy, external: cadExternal, ws: ws)
                 Section {
                     if ws.foamInstallations.isEmpty { Label("No OpenFOAM installation found (Settings › Tools installs it).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                     Button(ws.isMeshing ? "Meshing…" : "Mesh Geometry with snappyHexMesh") {
@@ -312,12 +312,32 @@ struct MeshInfoPage: View {
                 Section("Quality") {
                     LabeledContent("Minimum orthogonal quality") { Text(String(format: "%.4f", q.minOrthogonalQuality)).foregroundStyle(q.minOrthogonalQuality < 0.1 ? .red : .primary) }
                     LabeledContent("Mean orthogonal quality", value: String(format: "%.4f", q.meanOrthogonalQuality))
-                    LabeledContent("Maximum aspect ratio", value: String(format: "%.4g", q.maxAspectRatio))
-                    LabeledContent("Max non-orthogonality", value: String(format: "%.2f°", q.maxNonOrthogonality))
+                    LabeledContent("Maximum aspect ratio (Fluent definition)", value: String(format: "%.4g", q.maxAspectRatio))
+                    LabeledContent("Max non-orthogonality", value: String(format: "%.2f°", ws.problemCells?.maxNonOrthogonality ?? q.maxNonOrthogonality))
                     LabeledContent("Minimum volume", value: String(format: "%.4e m³", q.minVolume))
                     LabeledContent("Total volume", value: String(format: "%.6g m³", q.totalVolume))
                     if q.negativeVolumes > 0 { Label("\(q.negativeVolumes) negative volumes", systemImage: "xmark.octagon").foregroundStyle(.red) }
                     Button("Report Quality to Console") { ws.log(q.text) }
+                }
+                Section("Cells over checkMesh's limits") {
+                    if let p = ws.problemCells {
+                        ForEach(p.lines.indices, id: \.self) { i in
+                            let l = p.lines[i]
+                            LabeledContent(l.label) {
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text(l.cells == 0 ? "none" : l.cells == 1 ? "1 cell" : "\(l.cells) cells").foregroundStyle(l.cells > 0 ? .red : .secondary)
+                                    if !l.detail.isEmpty { Text(l.detail).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }
+                        Toggle("Show them in red in the 3D view", isOn: Binding(get: { ws.display.showProblemCells },
+                                                                               set: { ws.display.showProblemCells = $0; ws.refreshDisplay() }))
+                            .disabled(p.isEmpty && !ws.display.showProblemCells)
+                        Text("Measured the way OpenFOAM's checkMesh measures them, with its limits, so these are the cells checkMesh will complain about.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        HStack { ProgressView().controlSize(.small); Text("Checking cells…").foregroundStyle(.secondary) }
+                    }
                 }
                 Section("Boundary Zones") {
                     ForEach(Array(m.boundaryZones.enumerated()), id: \.element.id) { i, z in
@@ -432,6 +452,11 @@ struct InflationFields: View {
 struct SnappySettingsSection: View {
     @Binding var snappy: SnappySettings
     var external: Bool
+    var ws: Workspace
+    var boxOverlay: [OverlayShape] {
+        guard let cb = snappy.customRefinementBox, cb.count == 6 else { return [] }
+        return [.box(min: Array(cb[0..<3]), max: Array(cb[3..<6]))]
+    }
     var body: some View {
         Section("snappyHexMesh") {
             NumberField(label: "Background cell size (0 = automatic)", value: $snappy.baseCellSize, unit: "m")
@@ -453,7 +478,23 @@ struct SnappySettingsSection: View {
                     set: { let v = $0.split(separator: " ").compactMap { Double($0) }; if v.count == 6 { snappy.padding = v } }))
                     .textFieldStyle(.roundedBorder)
             }
+            Toggle("Custom refinement box", isOn: Binding(get: { snappy.customRefinementBox != nil }, set: { on in
+                if !on { snappy.customRefinementBox = nil; return }
+                if let b = ws.mesh?.bounds { snappy.customRefinementBox = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] }
+                else { snappy.customRefinementBox = [-1, -1, -1, 1, 1, 1] }
+            }))
+            if let cb = snappy.customRefinementBox, cb.count == 6 {
+                VectorField(label: "Box minimum", value: Binding(get: { Array(cb[0..<3]) }, set: { snappy.customRefinementBox = $0 + Array(cb[3..<6]) }), unit: "m")
+                VectorField(label: "Box maximum", value: Binding(get: { Array(cb[3..<6]) }, set: { snappy.customRefinementBox = Array(cb[0..<3]) + $0 }), unit: "m")
+                Button("Draw in View") {
+                    ws.startBoxDraw("the refinement box", current: (Array(cb[0..<3]), Array(cb[3..<6]))) { lo, hi in snappy.customRefinementBox = lo + hi }
+                }
+                Text("Replaces the automatic box; refined to the box level above. Drawn in orange in the 3D view.").font(.caption).foregroundStyle(.secondary)
+            }
         }
+        .onAppear { ws.setOverlays(boxOverlay) }
+        .onChange(of: snappy.customRefinementBox) { _, _ in ws.setOverlays(boxOverlay) }
+        .onDisappear { ws.setOverlays([]) }
         Section("snappyHexMesh Layers and Quality") {
             Stepper("Prism layers: \(snappy.layers)", value: $snappy.layers, in: 0...30)
             if snappy.layers > 0 {

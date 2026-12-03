@@ -83,7 +83,8 @@ extension Workspace {
         var s = setup
         s.adopt(mesh: mesh)
         // continue from loaded results when the setup says so; otherwise the case's own initialization
-        let current = (hasResults && initialized) ? solver : nil
+        let current = (hasResults && initialized) || liveInitial ? solver : nil
+        let fromLive = liveInitial && !hasResults
         let startResiduals = residuals, startReports = reportHistory
         let interval = setup.run.reportingInterval
         log("Calculating with OpenFOAM (\(FoamCaseWriter.resolvedApplication(s).rawValue))…", .command)
@@ -93,7 +94,9 @@ extension Workspace {
             if s.openfoam.initialFields == .fluidcraft && !s.openfoam.continueFromLatestTime {
                 if let cur = current {
                     initial = cur.state
-                    DispatchQueue.main.async { self.log("Initial fields: the current solution (iteration \(cur.iteration)).") }
+                    DispatchQueue.main.async {
+                        self.log(fromLive ? "Initial fields: the live preview's flow." : "Initial fields: the current solution (iteration \(cur.iteration)).")
+                    }
                 } else {
                     do {
                         initial = try FoamSolve.initialFields(mesh: mesh, setup: s)
@@ -138,8 +141,12 @@ extension Workspace {
         reportHistory = out.reports
         if let f = out.failure { log(f, f.contains("cancelled") ? .warning : .error) }
         else { log(String(format: "OpenFOAM finished in %.1f s (%@).", out.seconds, out.report.application.rawValue)) }
+        dmdModes = out.modes
+        noiseSpectra = out.noise
+        if !out.noise.isEmpty { showNoiseSpectra() }
         if let s = out.solution {
             adoptExternalSolver(s)
+            refreshResultTimes(showing: out.loadedTime)
             for rep in setup.reports {
                 log(String(format: "  %@ = %.8g", rep.name, Reports.evaluate(rep, solver: s)))
             }
@@ -151,8 +158,9 @@ extension Workspace {
     }
 
     /// Make OpenFOAM results the current solution.
-    private func adoptExternalSolver(_ s: Solution) {
+    func adoptExternalSolver(_ s: Solution) {
         s.log = { [weak self] msg in DispatchQueue.main.async { self?.log(msg) } }
+        liveInitial = false
         solver = s
         post = PostProcessor(solver: s)
         initialized = true
@@ -173,7 +181,7 @@ extension Workspace {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             FoamCasePreparation.clean(dir)
             let initial = setup.openfoam.initialFields == .fluidcraft
-                ? ((hasResults && initialized) ? solver?.state : try FoamSolve.initialFields(mesh: mesh, setup: setup)) : nil
+                ? (((hasResults && initialized) || liveInitial) ? solver?.state : try FoamSolve.initialFields(mesh: mesh, setup: setup)) : nil
             let r = try FoamCaseWriter.write(mesh: mesh, setup: setup, to: dir, initial: initial)
             for w in r.warnings { log(w, .warning) }
             foamLastCase = dir
@@ -190,8 +198,14 @@ extension Workspace {
             do {
                 let (solver, time) = try FoamSolve.load(caseDirectory: dir, mesh: mesh, setup: s)
                 solver.restoreHistory(residuals: res, reports: rep)
+                let modes = FoamModes.read(caseDirectory: dir)
+                let noise = FoamNoiseRun.read(caseDirectory: dir, observers: s.openfoam.postProcessing.noise.observers)
                 DispatchQueue.main.async {
+                    self.dmdModes = modes
+                    self.noiseSpectra = noise
                     self.adoptExternalSolver(solver)
+                    self.foamLastCase = dir
+                    self.refreshResultTimes(showing: time)
                     self.foamStatus = "Results loaded from time \(time) in \(dir.path)"
                     self.log("Loaded OpenFOAM results at time \(time) from \(dir.path).")
                 }

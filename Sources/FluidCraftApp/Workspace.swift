@@ -123,6 +123,8 @@ struct DisplaySettings: Equatable {
     var pathlineSeeds = ""              // zone name
     var pathlineCount = 40
     var pathlineSteps = 2000
+    /// Draw the cells that fail checkMesh's limits in red.
+    var showProblemCells = false
 }
 
 @Observable
@@ -133,6 +135,8 @@ final class Workspace {
     var solver: Solution?
     /// `solver` holds OpenFOAM results (not just initial fields).
     var hasResults = false
+    /// `solver` holds the live preview's flow, to be written as OpenFOAM's starting fields.
+    var liveInitial = false
     var post: PostProcessor?
     var selection: OutlineItem? = .start
     var console: [ConsoleLine] = []
@@ -145,6 +149,13 @@ final class Workspace {
     var documentURL: URL?
     var isDirty = false
     var meshQuality: MeshQualityReport?
+    /// Cells over checkMesh's limits (computed in the background after a mesh loads).
+    var problemCells: MeshProblemCells?
+    /// Shapes (setFields regions, refinement boxes) drawn over the 3D view, set by the page on screen.
+    var overlayShapes: [OverlayShape] = []
+    /// While a box is being drawn in the 3D view: what it sets (shown as a hint).
+    var boxDrawLabel: String?
+    @ObservationIgnored var boxDrawApply: (([Double], [Double]) -> Void)?
     var meshSource = ""
     var display = DisplaySettings()
     var scene = SceneContent()
@@ -181,7 +192,33 @@ final class Workspace {
     var cadSpec = CADAnalysisSpec()
     var foamProbe = ""
     var foamStatus = ""
+    /// DMD modes and noise spectra of the results on screen.
+    var dmdModes: [DMDMode] = []
+    /// Another run set against this one (Post-Processing › Compare with Another Run).
+    var comparison: RunComparison?
+    /// Parameter sweep: the runs so far, and whether one is going.
+    var sweepRuns: [SweepRun] = []
+    var sweepParameter: SweepParameter?
+    var sweepRunning = false
+    @ObservationIgnored var sweepCancel = false
+    /// Grid convergence: fine, medium and coarse case folders, and the result.
+    var gciCases: [URL?] = [nil, nil, nil]
+    var gciCells: [Int] = []
+    var gciRows: [FoamGridConvergence.Row] = []
+    var noiseSpectra: [NoiseSpectrum] = []
     var foamLastCase: URL?
+    /// Saved times of the case whose results are shown (OpenFOAM time directories), ascending.
+    var resultTimes: [String] = []
+    /// The saved time on screen.
+    var resultTime: String?
+    /// A saved time is being read, or a movie written.
+    var timeBusy = false
+    var playing = false
+    /// Movie export: frames written / total, nil when not exporting.
+    var movieProgress: (done: Int, total: Int)?
+    @ObservationIgnored var pendingTime: String?
+    @ObservationIgnored var playTimer: Timer?
+    @ObservationIgnored var movieCancelled = false
     /// Python post-processing: last result per script name, and the script running now.
     var postScriptResults: [String: PostScriptResult] = [:]
     var postScriptRunning: String?
@@ -237,9 +274,23 @@ final class Workspace {
         post = nil
         initialized = false
         hasResults = false
+        liveInitial = false
         residuals = ResidualHistory()
         reportHistory = ReportHistory()
         meshQuality = MeshQuality.report(m)
+        problemCells = nil
+        DispatchQueue.global(qos: .utility).async {
+            let p = MeshQuality.problemCells(m)
+            DispatchQueue.main.async {
+                guard self.mesh === m else { return }
+                self.problemCells = p
+                if !p.isEmpty {
+                    let worst = p.lines.filter { $0.cells > 0 }.map { "\($0.cells) \($0.label.lowercased())" }.joined(separator: ", ")
+                    self.log("  checkMesh limits: \(worst) (Mesh & Quality shows them in the 3D view)", .warning)
+                }
+                if self.display.showProblemCells { self.refreshDisplay() }
+            }
+        }
         isDirty = true
         log("Mesh loaded from \(source): \(m.summary)")
         let shapes = m.cellShapeHistogram().sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
@@ -341,6 +392,7 @@ final class Workspace {
     func initialize() {
         guard !isRunning else { return }
         solver = nil
+        liveInitial = false
         guard let s = ensureSolver() else { return }
         s.loadInitialFields()
         initialized = true
@@ -367,6 +419,7 @@ final class Workspace {
     }
 
     func stop() {
+        if sweepRunning { sweepCancel = true }
         guard let job = foamJob else { return }
         foamCancel = true
         job.cancel()
@@ -378,11 +431,17 @@ final class Workspace {
     func refreshDisplay() {
         guard let mesh else { scene = SceneContent(); return }
         if isRunning && display.mode != .mesh { return }
+        var sc: SceneContent
         if display.mode != .mesh, initialized, let post {
-            scene = SceneBuilder.build(post: post, mesh: mesh, settings: display, named: namedSurfaces)
+            sc = SceneBuilder.build(post: post, mesh: mesh, settings: display, named: namedSurfaces)
         } else {
-            scene = SceneBuilder.meshScene(mesh: mesh, settings: display)
+            sc = SceneBuilder.meshScene(mesh: mesh, settings: display)
         }
+        if display.showProblemCells, let p = problemCells, !p.isEmpty {
+            sc.highlightSurfaces = [SceneBuilder.cellsSurface(mesh, cells: p.all, name: "problem cells")]
+        }
+        sc.overlayLines = overlayShapes.map(SceneBuilder.lines)
+        scene = sc
     }
 
     func availableFields() -> [String] {

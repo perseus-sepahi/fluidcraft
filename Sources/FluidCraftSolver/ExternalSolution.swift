@@ -36,6 +36,8 @@ public struct ExternalSolution: Sendable {
     public var bHeatFlux: [Double]? = nil
     /// Mass flux through every face, owner → neighbour [kg/s].
     public var massFlux: [Double]? = nil
+    /// Other cell fields OpenFOAM wrote (e.g. DMD modes), shown as they are under these names.
+    public var extra: [String: [Double]] = [:]
 
     public var time = 0.0
     public var iteration = 0

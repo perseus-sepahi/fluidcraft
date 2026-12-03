@@ -139,6 +139,10 @@ public enum SnappyMesher {
         // 5. Run
         let par = s.cores > 1
         var stages: [FoamStage] = [
+            // OpenFOAM's own check of the surface: holes, extra edges and self-intersections are the
+            // usual reason snappyHexMesh fails or leaks without saying why
+            FoamStage(id: "surfaceCheck", title: "Surface check", command: "surfaceCheck",
+                      arguments: ["-checkSelfIntersection", "constant/triSurface/body.stl"], parallel: false, logName: "surfaceCheck"),
             FoamStage(id: "surfaceFeatureExtract", title: "Feature edges", command: "surfaceFeatureExtract", arguments: [], parallel: false, logName: "surfaceFeatureExtract"),
             FoamStage(id: "blockMesh", title: "Background mesh", command: "blockMesh", arguments: [], parallel: false, logName: "blockMesh"),
         ]
@@ -165,7 +169,12 @@ public enum SnappyMesher {
                     || l.contains("Failed") || l.hasPrefix("    cells:") || l.hasPrefix("Snapped mesh") || l.hasPrefix("Castellated mesh") {
                     log(l + "\n")
                 }
-            case .stageFinished(let st, _, let sec): log(String(format: "  %@ done (%.1f s)\n", st.title as NSString, sec))
+            case .stageFinished(let st, _, let sec):
+                log(String(format: "  %@ done (%.1f s)\n", st.title as NSString, sec))
+                if st.id == "surfaceCheck", let text = try? String(contentsOf: workDir.appendingPathComponent("log.surfaceCheck"), encoding: .utf8) {
+                    let r = SurfaceCheck.parse(text)
+                    log(r.summary(internalFlow: !s.external) + "\n")
+                }
             case .step: break
             }
             if cancel?() == true { runner.cancel() }

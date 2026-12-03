@@ -266,6 +266,46 @@ public final class LiveSolver: @unchecked Sendable {
         }
     }
 
+    /// Velocity [m/s, world axes] and gauge pressure [Pa] at world points: trilinear between the
+    /// surrounding fluid nodes (solid ones left out and the weights renormalised), or the nearest
+    /// fluid node within two spacings; nil farther from the fluid. Uses the last drawn step.
+    public func sample(_ points: [Vec3]) -> [(u: Vec3, p: Double)?] {
+        let L = lattice, m = macroValues
+        let d = L.dimensions == 3 ? 3 : 2
+        func value(_ x: Int, _ y: Int, _ z: Int) -> SIMD4<Float>? {
+            guard x >= 0, y >= 0, z >= 0, x < L.nx, y < L.ny, z < L.nz else { return nil }
+            let v = m[L.index(x, y, z)]
+            return v.w != 0 ? v : nil
+        }
+        func physical(_ u: SIMD3<Double>, _ rho: Double) -> (u: Vec3, p: Double) {
+            var U = Vec3.zero
+            for k in 0..<d { U[L.axes[k]] = u[k] * L.velocityScale }
+            return (U, (rho - 1) / 3 * L.pressureScale)
+        }
+        return points.map { pt in
+            var c = [0.0, 0.0, 0.0]
+            for k in 0..<d { c[k] = (pt[L.axes[k]] - L.origin[L.axes[k]]) / L.dx }
+            let base = c.map { Int(floor($0)) }, f = (0..<3).map { c[$0] - Double(base[$0]) }
+            var wsum = 0.0, rho = 0.0, u = SIMD3<Double>(0, 0, 0)
+            for dk in 0...(d == 3 ? 1 : 0) { for dj in 0...1 { for di in 0...1 {
+                guard let v = value(base[0] + di, base[1] + dj, d == 3 ? base[2] + dk : 0) else { continue }
+                let w = (di == 0 ? 1 - f[0] : f[0]) * (dj == 0 ? 1 - f[1] : f[1]) * (d == 3 ? (dk == 0 ? 1 - f[2] : f[2]) : 1)
+                wsum += w; rho += w * Double(v.w); u += w * SIMD3(Double(v.x), Double(v.y), Double(v.z))
+            }}}
+            if wsum > 1e-9 { return physical(u / wsum, rho / wsum) }
+            // next to a wall the surrounding nodes can all be solid: take the nearest fluid node
+            let r = (0..<3).map { Int(c[$0].rounded()) }
+            var best: (SIMD4<Float>, Double)? = nil
+            for dz in (d == 3 ? -2 : 0)...(d == 3 ? 2 : 0) { for dy in -2...2 { for dx in -2...2 {
+                guard let v = value(r[0] + dx, r[1] + dy, d == 3 ? r[2] + dz : 0) else { continue }
+                let dist = pow(Double(r[0] + dx) - c[0], 2) + pow(Double(r[1] + dy) - c[1], 2) + (d == 3 ? pow(Double(r[2] + dz) - c[2], 2) : 0)
+                if best == nil || dist < best!.1 { best = (v, dist) }
+            }}}
+            guard let v = best?.0 else { return nil }
+            return physical(SIMD3(Double(v.x), Double(v.y), Double(v.z)), Double(v.w))
+        }
+    }
+
     /// Seconds of flow simulated so far.
     public var flowTime: Double { Double(steps) * lattice.timeStep }
 

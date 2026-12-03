@@ -309,6 +309,44 @@ The same profiling found that the wall shear stress and y⁺ were computed on ev
 only at write time (`executeControl writeTime`), with identical results to within the
 run-to-run variation of parallel runs.
 
+## Analysis tools: time, reports, comparisons, modes, noise, mesh checks
+
+Each one configures or runs OpenFOAM's own utilities where OpenFOAM has them (DMD, Curle,
+`noise`, `surfaceCheck`) and adds in FluidCraft only what OpenFOAM lacks. Checked by `ModesNoiseTests`,
+`MeshProblemTests`, `SurfaceCheckTests`, `CompareTests`, `SweepTests`, `GridConvergenceTests` and
+`LiveSolverTests`:
+
+| Tool | Check | Result |
+|---|---|---|
+| Problem cells (Mesh & Quality) | a distorted 6³ mesh through OpenFOAM's checkMesh | max skewness 0.9183, non-orthogonality 77.14°, aspect ratio 2000: identical; 36 high-aspect cells, 3 severely non-orthogonal faces, 3 inverted face pyramids: identical counts |
+| Surface check (before snappyHexMesh) | OpenFOAM's surfaceCheck on a closed and an open cube | closed: clean; open: 4 open edges reported |
+| Flow modes (DMD, STDMD) | cylinder tutorial, snapshots every 5 steps from 80 s | shedding mode at 0.16418 Hz: St = 0.1642 (published 0.164–0.166); start-up modes marked as dying out |
+| Far-field noise (Curle + `noise`) | a 0.25 Hz pure tone of known amplitude through the same `noise` run | peak at 0.254 Hz (bin width 0.0195 Hz); overall level 72.73 dB, exact 72.73 dB |
+| Starting OpenFOAM from the live preview | cylinder, 160 s of flow from standard initial fields and from the preview (1.7 s of GPU time) | lift reaches 90 % of its amplitude at t = 123.5 s (standard) and t = 0.1 s (preview); preview start sheds at St 0.1651 from the first period |
+| Compare runs | cavity 32² against itself and against 24² | itself: zero difference; 24²: every cell mapped, rms speed difference 0.028 of the lid speed |
+| Grid convergence (Celik et al. 2008) | the paper's worked example; cavity on 16², 24², 36² | example: p = 1.53, φ_ext = 6.1685, GCI 2.2 % (as published); cavity lid force: order 0.10, GCI 334 % (the lid corners are singular: flagged as not converging); bottom-wall force: GCI 0.03 % |
+| Parameter sweep | cavity viscosity ×1 and ×2 | two runs, lid force −0.0294 and −0.0555 |
+
+Notes:
+- **Saved times.** Transient runs now reconstruct every saved time after a parallel run
+  (`reconstructPar` without `-latestTime`), so the time bar, movies and DMD's mode fields are
+  there. Movies are H.264 (AVFoundation), drawn by the graphics window's renderer frame by frame,
+  with the colour range fixed over the whole movie.
+- **Problem cells** use OpenFOAM's definitions (primitiveMeshTools: face skewness with the
+  0.2/0.4 normalisation distance, non-orthogonality of internal faces, cellClosedness aspect
+  ratio) and ESI's face-centre weighting, which differs from FluidCraft's own on non-planar faces.
+- **DMD** reads `filtered_dynamics_<field>.dat` (the kept modes, strongest first, in the order of
+  the `modeRe_<i>` fields); `dynamics_<field>.dat` lists all raw modes with their conjugates.
+- **Noise**: `noise` reports 25 Hz–10 kHz unless told otherwise, so FluidCraft sets the band to
+  0 Hz up to the recording's Nyquist frequency, and picks the window length (a power of two) for
+  at least three half-overlapping Hanning windows.
+- **Preview as initial fields**: the lattice is sampled at every cell centre, trilinearly between
+  fluid nodes (or the nearest fluid node next to walls). The state is marked as a developed flow,
+  not an initialization, so a hybrid setup does not run potentialFoam over it.
+- **Reports** are one HTML file (pictures as embedded PNG, charts as SVG); PDF is WebKit's print
+  of that page, paginated. **Web pages** carry the view's surfaces, outline and lines as binary
+  arrays and a WebGL 1 viewer, with no libraries or network access.
+
 ## Build and install
 
 Requirements: macOS 15+, Xcode 16+ (Swift 6) to build, and these programs at run time. **Settings › Tools** in the app shows whether each is installed (path and version), opens its download page, copies its Terminal command, and installs it with Homebrew on request (it asks first and shows the output):
@@ -413,7 +451,8 @@ Sources/FluidCraftPost     surfaces, node interpolation, planes/iso-surfaces, ve
 Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log parser, field reader, blockMesh and
                        snappyHexMesh meshing, mesh conversion (fluentMeshToFoam, gmshToFoam), external tools
                        (detection, Homebrew installs), tutorials, benchmarks, validation suite, modules, PINN,
-                       Python post-processing
+                       Python post-processing, DMD and noise, run comparison, sweeps and grid convergence,
+                       surface check
 Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
 Sources/FluidCraftApp      SwiftUI app and Metal renderer
 Sources/FluidCraftCLI      batch interface

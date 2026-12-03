@@ -109,7 +109,8 @@ public enum FoamRunPlan {
         solver.isSolver = true
         st.append(solver)
         if par {
-            st.append(FoamStage(id: "reconstructPar", title: "Reconstruct", command: "reconstructPar", arguments: (multi ? ["-allRegions"] : []) + ["-latestTime"], parallel: false, logName: "reconstructPar"))
+            st.append(FoamStage(id: "reconstructPar", title: "Reconstruct", command: "reconstructPar",
+                                arguments: (multi ? ["-allRegions"] : []) + (report.application.isTransient ? [] : ["-latestTime"]), parallel: false, logName: "reconstructPar"))
         }
         st += custom(.afterSolve)
         if !multi && o.postProcessing.afterSolve { st += postProcessingStages(o.postProcessing, application: report.application) }

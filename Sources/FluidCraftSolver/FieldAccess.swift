@@ -22,6 +22,7 @@ public enum FieldCatalog {
         }
         if s.isTransient && s.setup.run.dataSampling { out += ["mean-velocity-magnitude", "mean-pressure"] }
         out += s.setup.models.passiveScalars.map(\.name)
+        out += s.extraFields.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return out
     }
 
@@ -80,7 +81,7 @@ public enum FieldCatalog {
             return out
         default:
             if let si = s.setup.models.passiveScalars.firstIndex(where: { $0.name == name }) { return st.scalars[si] }
-            return nil
+            return s.extraFields[name]
         }
     }
 

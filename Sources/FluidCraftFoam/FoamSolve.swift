@@ -20,6 +20,8 @@ public final class FoamSolve: @unchecked Sendable {
         public var metrics: FoamRunMetrics
         /// Python post-processing scripts run after the solve ("after the solve" scripts).
         public var scripts: [PostScriptResult] = []
+        public var modes: [DMDMode] = []
+        public var noise: [NoiseSpectrum] = []
     }
 
     public let mesh: Mesh
@@ -136,6 +138,21 @@ public final class FoamSolve: @unchecked Sendable {
                 log("Loaded OpenFOAM results at time \(time).")
             } catch {
                 log("Could not load OpenFOAM results: \(error)")
+            }
+        }
+        let post = setup.openfoam.postProcessing
+        if failure == nil && transient && post.dmd.enabled {
+            outcome.modes = FoamModes.read(caseDirectory: dir)
+            if let m = outcome.modes.first(where: { $0.frequency > 0 && $0.isSustained }) ?? outcome.modes.first(where: { $0.frequency > 0 }) {
+                log(String(format: "DMD: %d modes of %@; strongest sustained oscillation at %.5g Hz.", outcome.modes.count, post.dmd.field, m.frequency))
+            }
+        }
+        if failure == nil && transient && post.noise.enabled {
+            outcome.noise = FoamNoiseRun.run(caseDirectory: dir, setup: setup, environment: env, log: log)
+            for s in outcome.noise {
+                if let o = s.overall, let p = s.peak {
+                    log(String(format: "  observer %d: overall %.1f dB, loudest at %.4g Hz (%.1f dB)", s.observer + 1, o, p.frequency, p.level))
+                }
             }
         }
         if failure == nil && hasResults && setup.openfoam.postProcessing.scripts.contains(where: { $0.afterSolve }) {

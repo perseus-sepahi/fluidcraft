@@ -100,6 +100,7 @@ struct PreProcessingPage: View {
                 Text("The latest time of that case is interpolated onto this mesh before the run (e.g. a coarse-mesh solution onto a refined mesh).")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            SweepSection(ws: ws)
             Section("Initial values in regions (setFields)") {
                 ForEach(Array(ws.setup.openfoam.preProcessing.setFieldsRegions.enumerated()), id: \.offset) { i, _ in
                     let r = Binding<FoamSetFieldsRegion>.element(pre.setFieldsRegions, i, fallback: FoamSetFieldsRegion())
@@ -107,7 +108,15 @@ struct PreProcessingPage: View {
                         TextField("Name", text: r.name).textFieldStyle(.roundedBorder)
                         Picker("Shape", selection: r.shape) { ForEach(FoamSetFieldsRegion.Shape.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                         switch r.wrappedValue.shape {
-                        case .box: VectorField(label: "Minimum corner", value: r.a, unit: "m"); VectorField(label: "Maximum corner", value: r.b, unit: "m")
+                        case .box:
+                            VectorField(label: "Minimum corner", value: r.a, unit: "m"); VectorField(label: "Maximum corner", value: r.b, unit: "m")
+                            Button("Draw in View") {
+                                ws.startBoxDraw(r.wrappedValue.name, current: (r.wrappedValue.a, r.wrappedValue.b)) { lo, hi in
+                                    guard ws.setup.openfoam.preProcessing.setFieldsRegions.indices.contains(i) else { return }
+                                    ws.setup.openfoam.preProcessing.setFieldsRegions[i].a = lo
+                                    ws.setup.openfoam.preProcessing.setFieldsRegions[i].b = hi
+                                }
+                            }.help("Drag a rectangle in the 3D view (in 2D, or a +X/+Y/+Z view) to set the box")
                         case .sphere: VectorField(label: "Centre", value: r.a, unit: "m"); NumberField(label: "Radius", value: r.radius, unit: "m")
                         case .cylinder: VectorField(label: "Axis start", value: r.a, unit: "m"); VectorField(label: "Axis end", value: r.b, unit: "m"); NumberField(label: "Radius", value: r.radius, unit: "m")
                         }
@@ -135,9 +144,12 @@ struct PreProcessingPage: View {
                     if let m = ws.mesh { nr.a = [m.bounds.min.x, m.bounds.min.y, m.bounds.min.z]; let c = 0.5 * (m.bounds.min + m.bounds.max); nr.b = [c.x, c.y, c.z] }
                     ws.setup.openfoam.preProcessing.setFieldsRegions.append(nr)
                 }
-                Text("OpenFOAM field names (U, p, p_rgh, T, k, omega, …) in SI units; pressures are converted to kinematic for incompressible solvers.")
+                Text("OpenFOAM field names (U, p, p_rgh, T, k, omega, …) in SI units; pressures are converted to kinematic for incompressible solvers. The regions are drawn in orange in the 3D view while this page is open.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .onAppear { ws.setOverlays(ws.setup.openfoam.preProcessing.setFieldsRegions.map(\.overlay)) }
+            .onChange(of: ws.setup.openfoam.preProcessing.setFieldsRegions) { _, r in ws.setOverlays(r.map(\.overlay)) }
+            .onDisappear { ws.setOverlays([]) }
             Section("Near-wall initial profile (applyBoundaryLayer)") {
                 Toggle("Apply a boundary-layer profile to the initial velocity", isOn: Binding(get: { ws.setup.openfoam.preProcessing.boundaryLayerThickness != nil },
                                                                                                set: { ws.setup.openfoam.preProcessing.boundaryLayerThickness = $0 ? 0.01 : nil }))
@@ -234,6 +246,18 @@ struct PostProcessingPage: View {
                 Text("OpenFOAM evaluates the expression on every cell: e.g. mag(U), p + 0.5*magSqr(U), pos().y(), T - 293.15, (mag(U) > 2) ? 1 : 0. The new field is written to the time directory.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Report") {
+                HStack {
+                    Button("Export Report…") { ws.chooseReport() }.disabled(ws.mesh == nil)
+                    Button("Interactive 3D Web Page…") { ws.chooseWebPage() }.disabled(ws.mesh == nil)
+                }
+                Text("The report is one document with the setup, boundary conditions, mesh quality, residuals, monitors, pictures and the analyses below (PDF or HTML). The web page is the 3D view as one file anyone can rotate and zoom in a browser, offline.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            CompareSection(ws: ws)
+            GCISection(ws: ws)
+            DMDSection(ws: ws)
+            NoiseSection(ws: ws)
             Section("Histograms and heat-transfer coefficient") {
                 ForEach(Array(ws.setup.openfoam.postProcessing.histograms.enumerated()), id: \.offset) { i, _ in
                     let h = Binding<FoamHistogram>.element(post.histograms, i, fallback: FoamHistogram())

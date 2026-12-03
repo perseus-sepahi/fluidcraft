@@ -88,7 +88,7 @@ public enum FoamCaseWriter {
         }
     }
 
-    static func fluidMaterial(_ s: CaseSetup) -> Material? {
+    public static func fluidMaterial(_ s: CaseSetup) -> Material? {
         let zone = s.cellZones.values.first { $0.kind == .fluid }
         return s.material(named: zone?.material ?? "air") ?? s.materials.first { $0.kind == .fluid }
     }
@@ -2176,6 +2176,7 @@ final class Writer {
             """
         }
         functions += runtimeExpressionFunctions
+        functions += FoamCaseWriter.modeAndNoiseFunctions(o.postProcessing, transient: transient, usesPrgh: usesPrgh, mesh: m)
         if o.postProcessing.functions.contains("age") {
             // age solves a transport equation on the flux, which exists only while the solver runs
             functions += "    age\n    {\n        type            age;\n        libs            (fieldFunctionObjects);\n        executeControl  writeTime;\n        writeControl    writeTime;\n    }\n\n"
@@ -2400,7 +2401,8 @@ final class Writer {
         }
         for c in o.customStages where c.phase == .beforeSolve { allrun += customLine(c) }
         allrun += solve + "\n"
-        if cores > 1 { allrun += "runApplication reconstructPar -latestTime\n" }
+        // transient runs keep every saved time (the time slider and movies need them)
+        if cores > 1 { allrun += "runApplication reconstructPar\(app.isTransient ? "" : " -latestTime")\n" }
         for c in o.customStages where c.phase == .afterSolve { allrun += customLine(c) }
         let post = o.postProcessing
         if !post.isEmpty && post.afterSolve {

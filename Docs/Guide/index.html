@@ -44,6 +44,7 @@
   <a href="#running">Running OpenFOAM</a>
   <a href="#live">Live preview (GPU)</a>
   <a href="#results">Results</a>
+  <a href="#analysis">Analysis and sharing</a>
   <a href="#python">Python scripts</a>
   <a href="#ai">AI assistant and PINNs</a>
   <a href="#files">Files and folders</a>
@@ -133,6 +134,7 @@
   <li>Choose <em>Speed</em>, <em>Vorticity</em> or <em>Pressure</em>; for 3D cases, the slice direction and position. Scroll or pinch to zoom, drag to pan, double-click to fit.</li>
   <li><em>Inlet speed</em> scales every inlet and moving wall while it runs. <em>Coarse</em>, <em>Medium</em> and <em>Fine</em> set the lattice size.</li>
   <li>When you change the case, <em>Case Changed: Rebuild</em> appears; loading a different mesh rebuilds it automatically.</li>
+  <li><strong>Use as Initial Flow</strong> writes the preview's velocity and pressure as OpenFOAM's starting fields (also on the Initialization page). A transient run then starts from a developed flow: the cylinder tutorial sheds at full strength from its first period instead of after about 120 s.</li>
 </ul>
 <div class="note"><strong>What it is and is not.</strong> The preview uses the lattice Boltzmann method in 32-bit arithmetic, with the flow stored in 16 bits to halve the memory traffic: fast and approximate. It shows the flow only (no temperature, buoyancy or compressibility), with the geometry resolved as lattice steps. At high Reynolds numbers the lattice needs more viscosity than your fluid has to stay stable, and the tab says what Reynolds number it is really running at; a finer resolution brings it closer. Checked results: a channel flow matches the exact parabola, the Re 100 lid-driven cavity is within 0.03 of Ghia et al., and the Re 100 cylinder sheds at a Strouhal number of 0.152 (medium) and 0.162 (fine), against 0.164–0.166. <strong>Use OpenFOAM (Run with OpenFOAM) for the numbers you report.</strong></div>
 
@@ -143,7 +145,22 @@
   <li><strong>Reports</strong>: forces and coefficients, mass flow, surface and volume averages; also plotted during the run (Report Plots).</li>
   <li><strong>ParaView</strong>: Solve › Open OpenFOAM Case in ParaView, or File › Export › Solution to ParaView.</li>
   <li><strong>Pictures</strong>: the camera button above the graphics saves a PNG with the legend.</li>
+  <li><strong>Saved times</strong>: after a transient run, the bar under the graphics steps through every saved time, plays them, and <em>Movie…</em> writes them all to an MP4 movie drawn as the view is now, with one colour range for the whole movie. Steady runs show their saved iterations.</li>
 </ul>
+
+<h2 id="analysis">Analysis and sharing</h2>
+<p>These live in the <strong>Pre &amp; Post-Processing</strong> module (and in the File menu).</p>
+<table>
+  <tr><th>Tool</th><th>What it does</th></tr>
+  <tr><td>Export Report… (<kbd>⇧⌘R</kbd>)</td><td>One PDF or HTML document: setup, boundary conditions, mesh quality, residuals, monitors, pictures of the results, and the analyses below.</td></tr>
+  <tr><td>Interactive 3D Web Page…</td><td>The 3D view as a single HTML file anyone can rotate and zoom in a browser, offline, without FluidCraft.</td></tr>
+  <tr><td>Compare with another run</td><td>Loads another OpenFOAM case (other settings, or a finer mesh) and adds its fields and the differences (“Δ …”) to Contours; its monitors are drawn dashed in Report Plots. On a different mesh each cell takes the value of the other mesh's cell around its centre.</td></tr>
+  <tr><td>Grid convergence (GCI)</td><td>From three runs on refined meshes (fine, medium, coarse): the apparent order, the extrapolated value and the fine-mesh uncertainty of every monitor, by the ASME procedure of Celik et al. (2008). It also tells you when a quantity does not converge, such as a force at a geometric singularity.</td></tr>
+  <tr><td>Parameter sweep</td><td>Runs the case once per value of an inlet speed, a named expression or the fluid viscosity, each in its own folder, and tabulates and plots every report against the parameter (CSV export).</td></tr>
+  <tr><td>Flow modes (DMD)</td><td>OpenFOAM's dynamic mode decomposition of a transient run: the dominant oscillating patterns with their frequencies (and Strouhal numbers), each shown as a contour. On the cylinder tutorial the shedding mode comes out at St = 0.164.</td></tr>
+  <tr><td>Far-field noise</td><td>OpenFOAM's Curle analogy records the sound of the walls at observer points during the run; its <code>noise</code> utility then gives the spectra, the overall level and the tone, plotted in XY Plot.</td></tr>
+</table>
+<p>Before meshing, <strong>Mesh &amp; Quality</strong> lists the cells over checkMesh's limits (non-orthogonality, skewness, aspect ratio, inverted cells), measured as checkMesh measures them, and shows them in red in the 3D view, through the walls in 3D. snappyHexMesh runs OpenFOAM's <code>surfaceCheck</code> on the CAD surface first and reports holes, self-intersections and flipped normals. setFields regions and a custom snappyHexMesh refinement box are drawn in orange while you edit them, and <em>Draw in View</em> sets a box by dragging a rectangle in the 3D view (in 2D, or a ±X/±Y/±Z view).</p>
 
 <h2 id="python">Python scripts</h2>
 <p>Post-Processing › Python scripts runs your own scripts on the solution with the <code>fluidcraft_post</code> module:</p>
@@ -185,7 +202,7 @@ cp.report("max speed", speed.max(), "m/s")</code></pre>
 <h3>A run stops with an error</h3>
 <p>The console shows the last lines of the failing OpenFOAM step. The full logs (<code>log.simpleFoam</code> and so on) are in the case folder: OpenFOAM page › Reveal in Finder. Common causes: a poor mesh (check Mesh &amp; Quality), a time step that is too large in a transient run, or boundary conditions that do not fit together (for example no outlet).</p>
 <h3>The mesh check shows problems</h3>
-<p>Cells with non-positive volume must be fixed before running. Low orthogonal quality slows convergence: refine the mesh, or raise nNonOrthogonalCorrectors on the OpenFOAM page.</p>
+<p>Cells with non-positive volume must be fixed before running. Low orthogonal quality slows convergence: refine the mesh, or raise nNonOrthogonalCorrectors on the OpenFOAM page. Switch on <em>Show them in red in the 3D view</em> under “Cells over checkMesh's limits” to see where the bad cells are.</p>
 <h3>macOS says the app cannot be opened</h3>
 <p>Builds from the FluidCraft website are signed and notarized. A build you made yourself is only signed for your Mac: right-click it and choose Open the first time.</p>
 <h3>Reporting a problem</h3>

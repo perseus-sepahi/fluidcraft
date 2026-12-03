@@ -213,6 +213,10 @@ struct LivePreviewView: View {
             if model.isStale(ws) {
                 Button("Case Changed: Rebuild") { model.build(ws) }.fixedSize()
             }
+            Button("Use as Initial Flow") { ws.initializeFromLivePreview() }
+                .fixedSize()
+                .disabled(ws.isRunning || model.solver == nil)
+                .help("Write this flow as OpenFOAM's initial velocity and pressure, so a run starts from a developed flow")
             Button("Run with OpenFOAM") { ws.calculate() }
                 .fixedSize()
                 .disabled(ws.isRunning || ws.mesh == nil)

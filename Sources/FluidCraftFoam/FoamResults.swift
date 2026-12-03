@@ -200,6 +200,22 @@ public enum FoamResults {
         // wallHeatFlux: alphaEff*snGrad(h), positive from the wall into the fluid (FluidCraft's sign)
         if let f = file("wallHeatFlux") { sol.bHeatFlux = boundaryScalars(f, fallback: [Double](repeating: 0, count: n)) }
         if let r = writtenRho { sol.rho = r }
+        // DMD modes (real parts): modeRe_<i>_<field>_<functionObject>
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tdir.path)) ?? []
+        for name in names.sorted() where name.hasPrefix("modeRe_") {
+            let parts = name.split(separator: "_")
+            guard parts.count >= 3, let i = Int(parts[1]), let f = file(name), let inner = f.internalField else { continue }
+            let field = String(parts[2])
+            if let v = inner.vectors(count: n) {
+                for (k, c) in ["x", "y", "z"].enumerated() {
+                    let comp = v.map { $0[k] }
+                    if comp.contains(where: { $0 != 0 }) { sol.extra[FoamModes.fieldName(mode: i, field: field, component: c)] = comp }
+                }
+                sol.extra[FoamModes.fieldName(mode: i, field: field, component: "magnitude")] = v.map { norm($0) }
+            } else if let v = inner.scalars(count: n) {
+                sol.extra[FoamModes.fieldName(mode: i, field: field, component: nil)] = v
+            }
+        }
 
         _ = t
         return (sol, read)

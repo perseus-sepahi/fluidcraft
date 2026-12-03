@@ -46,7 +46,9 @@ struct FluidCraftApp: App {
                 Button("Save Case & Data") { ws.saveCase(as: false) }.keyboardShortcut("s")
                 Button("Save Case & Data As…") { ws.saveCase(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
+                Button("Export Report…") { ws.chooseReport() }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(ws.mesh == nil)
                 Menu("Export") {
+                    Button("Interactive 3D Web Page…") { ws.chooseWebPage() }
                     Button("Solution to ParaView (.vtu)…") { ws.exportVTK() }
                     Button("Cell Data (CSV)…") { ws.exportCSV() }
                     Button("Mesh as Fluent .msh…") { ws.exportFluentMesh() }

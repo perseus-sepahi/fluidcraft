@@ -15,13 +15,17 @@ extension Workspace {
       /file/read-case <path.fluidcraft>          open a case
       /file/write-case [path.fluidcraft]         save case & data
       /file/new-case                         clear the workspace
+      /file/export-web <path.html>           the 3D view as an interactive web page (one file, works offline)
+      /file/export-report <path.pdf|.html>   report: setup, mesh, residuals, monitors, pictures, modes, noise
       /file/export-vtk <path.vtu>            write the solution for ParaView
       /mesh/check                            mesh statistics and quality
+      /display/problem-cells [on|off]        cells over checkMesh's limits in red
       /define/models/viscous <laminar|k-omega-sst|k-epsilon-standard|k-epsilon-realizable|spalart-allmaras>
       /define/models/energy <yes|no>
       /define/boundary/type <zone> <type>    e.g. velocity-inlet, pressure-outlet, wall, symmetry
       /define/boundary/velocity <zone> <m/s> velocity magnitude (normal) at an inlet
       /solve/initialize                      compute the initial fields (shown before the run)
+      /solve/initialize-live                 initial fields from the live preview's flow
       /solve/iterate <n>                     run n iterations (or time steps) with OpenFOAM
       /solve/set/urf/<pressure|momentum|energy> <value>
       /report/forces [zone...]               pressure + viscous forces on walls
@@ -30,15 +34,23 @@ extension Workspace {
       /display/contour <field>               contours on the default surfaces
       /display/vectors | /display/mesh | /display/pathlines
       /display/save-picture <path.png>       PNG of the graphics window (with legend)
+      /display/time <time|first|latest|+1|-1> show a saved time of the results
+      /display/save-movie <path.mp4> [fps]   every saved time, drawn as shown, as a movie
       /surface/plane <name> <x|y|z> <value>  create a cut plane
       /display/set/surfaces <names...>       surfaces used by contours/vectors
       /plot/xy <field> x0 y0 z0 x1 y1 z1     XY plot along a line
       /validate <keyword>                    solve a validation benchmark with OpenFOAM (e.g. cavity, sod, ramp)
       /tutorial <id>                         \(TutorialCatalog.all.map(\.id).joined(separator: ", "))
       /show <page>                           open a task page (e.g. openfoam, boundary-conditions)
+      /post/dmd on|off [U|p] [modes] [start]  flow modes (OpenFOAM DMD) in transient runs
+      /post/noise on|off [start] [x y z]     far-field noise (Curle + noise); a position adds an observer
+      /sweep inlet <zone>|expression <name>|viscosity v1 v2 …   one OpenFOAM run per value, reports collected
+      /post/gci <fine> <medium> <coarse>     grid convergence index from three runs (case folders)
+      /post/compare [case folder]            set another OpenFOAM run against this one (no folder: clear)
+      /module <name>                         open a module (\(AppModule.allCases.map(\.rawValue).joined(separator: ", ")))
       /live [speed|vorticity|pressure] [coarse|medium|fine] [zoom]   live GPU preview of the open case
       /openfoam/run | write | load | clean   run, write, load results of, or clean the OpenFOAM case
-      /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields
+      /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields, endTime, deltaT, writeEvery
       /openfoam/paraview                     open the case in ParaView
       /mesh/cad <path> [gmsh|snappy] [internal] [axis=0|1|2] [unit=mm]   import and mesh CAD (STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF)
       /cad/sample <name>                     open a CAD sample on the CAD Analysis page (\(CADSample.allCases.map(\.rawValue).joined(separator: ", ")))
@@ -72,6 +84,64 @@ extension Workspace {
             do { try VTKExport.write(solver: s, to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath)); log("Wrote \(p)") } catch { log("\(error)", .error) }
         case "/mesh/check":
             if let q = meshQuality { log(q.text) } else { log("No mesh.", .warning) }
+            if let p = problemCells {
+                for l in p.lines { log("  \(l.label): \(l.cells) cells\(l.detail.isEmpty ? "" : " (\(l.detail))")") }
+            }
+        case "/display/draw-box":
+            // the rectangle of a box drawing, in fractions of the view: x0 y0 x1 y1 (y up)
+            let v = parts.compactMap(Double.init)
+            guard v.count == 4 else { log("usage: /display/draw-box x0 y0 x1 y1 (fractions of the view, while Draw in View is waiting)", .warning); return }
+            guard boxDrawLabel != nil else { log("Press Draw in View first.", .warning); return }
+            viewController?.view?.drawBand(fromFraction: CGPoint(x: v[0], y: v[1]), toFraction: CGPoint(x: v[2], y: v[3]))
+        case "/post/dmd":
+            // /post/dmd on|off [U|p] [modes] [start s]
+            setup.openfoam.postProcessing.dmd.enabled = arg(0) != "off"
+            if let f = arg(1) { setup.openfoam.postProcessing.dmd.field = f == "p" ? "p" : "U" }
+            if let n = arg(2).flatMap(Int.init) { setup.openfoam.postProcessing.dmd.modes = n }
+            if let t = arg(3).flatMap(Double.init) { setup.openfoam.postProcessing.dmd.timeStart = t }
+            log("DMD \(setup.openfoam.postProcessing.dmd.enabled ? "on" : "off")")
+        case "/post/noise":
+            // /post/noise on|off [start s] [x y z]  (a position adds an observer)
+            setup.openfoam.postProcessing.noise.enabled = arg(0) != "off"
+            if let t = arg(1).flatMap(Double.init) { setup.openfoam.postProcessing.noise.timeStart = t }
+            let v = parts.dropFirst(2).compactMap(Double.init)
+            if v.count == 3 { setup.openfoam.postProcessing.noise.observers.append(v) }
+            log("Noise \(setup.openfoam.postProcessing.noise.enabled ? "on" : "off"), \(setup.openfoam.postProcessing.noise.observers.count) observer(s)")
+        case "/file/export-web":
+            guard let p = arg(0) else { log("usage: /file/export-web <path.html>", .warning); return }
+            exportWebPage(to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath))
+        case "/file/export-report":
+            guard let p = arg(0) else { log("usage: /file/export-report <path.pdf|path.html>", .warning); return }
+            exportReport(to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath))
+        case "/sweep":
+            // /sweep inlet <zone> v1 v2 … | /sweep expression <name> v1 v2 … | /sweep viscosity v1 v2 …
+            guard let kind = arg(0) else { log("usage: /sweep inlet <zone> | expression <name> | viscosity, then values", .warning); return }
+            let p: SweepParameter
+            var rest = Array(parts.dropFirst())
+            switch kind {
+            case "inlet": guard let z = rest.first else { return }; p = .inletSpeed(zone: z); rest.removeFirst()
+            case "expression": guard let n = rest.first else { return }; p = .expression(name: n); rest.removeFirst()
+            default: p = .viscosity
+            }
+            runSweep(p, values: rest.compactMap(Double.init))
+        case "/post/gci":
+            // /post/gci fine medium coarse (case folders)
+            let u = parts.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            guard u.count == 3 else { log("usage: /post/gci <fine case> <medium case> <coarse case>", .warning); return }
+            gciCases = u; computeGCI()
+        case "/post/compare":
+            if let p = arg(0) { compare(with: URL(fileURLWithPath: (p as NSString).expandingTildeInPath)) } else { clearComparison() }
+        case "/post/noise-run":
+            recomputeNoise()
+        case "/solve/initialize-live":
+            initializeFromLivePreview()
+        case "/module":
+            if let a = arg(0), let m = AppModule.allCases.first(where: { $0.rawValue.lowercased() == a.lowercased() }) {
+                activeModule = m; selection = .module
+            } else { log("modules: " + AppModule.allCases.map(\.rawValue).joined(separator: ", "), .warning) }
+        case "/display/problem-cells":
+            display.showProblemCells = arg(0).map { $0 != "off" && $0 != "no" } ?? !display.showProblemCells
+            graphicsTab = .viewport; refreshDisplay()
         case "/define/models/viscous":
             if let a = arg(0), let m = ViscousModel(rawValue: a) { setup.models.viscous = m; log("Viscous model: \(m.displayName)") }
             else { log("models: " + ViscousModel.allCases.map(\.rawValue).joined(separator: ", "), .warning) }
@@ -137,6 +207,20 @@ extension Workspace {
             display.mode = .mesh; graphicsTab = .viewport; refreshDisplay()
         case "/display/pathlines":
             display.mode = .pathlines; graphicsTab = .viewport; refreshDisplay()
+        case "/display/time":
+            guard let a = arg(0) else { log("saved times: " + resultTimes.joined(separator: " "), .info); return }
+            switch a {
+            case "first": if let t = resultTimes.first { showResultTime(t) }
+            case "latest", "last": if let t = resultTimes.last { showResultTime(t) }
+            case "+1": stepResultTime(by: 1)
+            case "-1": stepResultTime(by: -1)
+            default:
+                if let t = resultTimes.first(where: { $0 == a || Double($0) == Double(a) }) { showResultTime(t) }
+                else { log("no saved time \(a); saved times: " + resultTimes.joined(separator: " "), .warning) }
+            }
+        case "/display/save-movie":
+            guard let p = arg(0) else { log("usage: /display/save-movie <path.mp4> [fps]", .warning); return }
+            exportMovie(to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath), fps: arg(1).flatMap(Int.init) ?? 10)
         case "/display/save-picture":
             guard let p = arg(0) else { log("usage: /display/save-picture <path.png>", .warning); return }
             do { try viewController?.snapshot(to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath)); log("Saved \(p)") } catch { log("\(error)", .error) }
@@ -236,6 +320,11 @@ extension Workspace {
             case "installation": setup.openfoam.installation = (v as NSString).expandingTildeInPath
             case "writeFormat": setup.openfoam.writeFormat = v
             case "initialFields": if let f = FoamInitialFields(rawValue: v) { setup.openfoam.initialFields = f }
+            case "endTime": setup.openfoam.endTime = Double(v)
+            case "deltaT": setup.openfoam.deltaT = Double(v)
+            case "writeEvery":
+                // saved times every v seconds of simulated time (runTime)
+                if let e = Double(v), e > 0 { setup.openfoam.writeControl = .runTime; setup.openfoam.writeEvery = e }
             default: log("unknown key \(k)", .warning); return
             }
             log("openfoam.\(k) = \(v)")
