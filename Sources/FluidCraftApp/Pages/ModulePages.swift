@@ -80,7 +80,7 @@ extension Workspace {
     /// Build the selected module's case (and run it with OpenFOAM).
     func buildModule(run: Bool) {
         let m = activeModule
-        guard m.buildsCase, !isRunning, !isMeshing else { return }
+        guard m.buildsCase, !isRunning, !isMeshing, confirmReplacingCase() else { return }
         let params = moduleParams, cores = moduleCores, inst = setup.openfoam.installation
         isMeshing = true
         statusText = "Building \(m.title)…"

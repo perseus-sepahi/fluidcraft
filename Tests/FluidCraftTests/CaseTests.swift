@@ -74,7 +74,7 @@ func initialSolution(_ mesh: Mesh, _ s: CaseSetup) throws -> Solution {
                           sideKinds: ["x-min": .velocityInlet, "x-max": .pressureOutlet], cellZones: [.init(name: "block", kind: .solid, box: [0.4, 0, 0, 0.6, 0.25, 0.3])]).build()
     }
 
-    @Test func fluentRoundTrip() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func fluentRoundTrip() throws {
         let m = try sample()
         let text = MeshWriters.fluentMesh(m)
         let r = try FluentMeshReader.read(data: Data(text.utf8))
@@ -88,7 +88,7 @@ func initialSolution(_ mesh: Mesh, _ s: CaseSetup) throws -> Solution {
         #expect(r.cellZones.first { $0.name == "block" }?.kind == .solid)
     }
 
-    @Test func foamRoundTrip() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func foamRoundTrip() throws {
         let m = try sample()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fluidcraft-foam-\(UUID().uuidString)")
         try MeshWriters.writeFoamPolyMesh(m, caseDir: dir)

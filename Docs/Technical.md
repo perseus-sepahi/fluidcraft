@@ -214,7 +214,7 @@ Mesh checks: block meshes reproduce the spec's graded spacing (cell centres with
 - Steady heat-transfer cases use PBiCGStab/DILU for the energy equation and relax it to 0.7 at most. With smoothSolver, the diffusion-dominated first iteration of a heated channel did not converge, and the density collapsed.
 - The residuals plotted are OpenFOAM's initial residuals (what residualControl judges), mapped onto FluidCraft's equation names.
 
-## GPU: the live preview, and why OpenFOAM stays on the CPU
+## GPU: the live preview, and pressure solved on the GPU
 
 **Live preview** (`Sources/FluidCraftLive`, the Live Preview tab, console `/live`). A lattice
 Boltzmann solver in Metal: D2Q9 for 2D cases, D3Q19 for 3D, regularized BGK collision with a
@@ -290,7 +290,7 @@ its FP16 storage modes roughly double these):
 
 FluidCraft's Metal code runs only on Apple silicon.
 
-**Why there is no GPU solver inside OpenFOAM runs** (measured 1 December 2026, M3 Pro):
+**The ceiling for a GPU solver inside OpenFOAM runs** (measured 1 December 2026, M3 Pro):
 - **Where the time goes.** OpenFOAM's own profiling of the 394k-cell turbulent pipe on 6 cores
   puts the pressure solve at 14.5 % of a steady simpleFoam run (all linear solves 31 %) and 52 %
   of a transient pimpleFoam run. The rest is building the equations, turbulence and gradients,
@@ -301,8 +301,80 @@ FluidCraft's Metal code runs only on Apple silicon.
   bandwidth. It is only 1.2–1.4× when the CPU waits for the GPU after each product, as a Krylov
   solver driven from OpenFOAM must.
 - **What that adds up to.** Even a perfect GPU pressure solver would make steady runs about
-  1.08× and transient runs at most about 1.35× faster. It would also need an OpenFOAM plug-in
-  built for each OpenFOAM version on each Mac. It was not built.
+  1.08× and transient runs at most about 1.35× faster.
+
+**The GPU pressure solver** (`OpenFOAM/metalSolvers`, built 3 December 2026 at the owner's
+request; design in `Docs/plans/2026-12-03-metal-linear-solver-design.md`). An OpenFOAM linear
+solver, `metalAMGPCG` in `libmetalSolvers`, selected in `fvSolution` and loaded with `libs`:
+- **Method.** Mixed precision: OpenFOAM computes the 64-bit residual on the CPU; the GPU solves
+  the correction in 32-bit with conjugate gradients preconditioned by a multigrid V-cycle (pairwise
+  aggregation on the strongest couplings, weighted Jacobi smoothing, 2 sweeps, weight 0.8,
+  coarse-grid correction scaled by 1.5); the loop repeats until OpenFOAM's tolerance or relTol is
+  met, with OpenFOAM's residual normalisation, so logs and residual plots are unchanged. Whole
+  iterations, the V-cycle included, run in one command buffer; dot products and the method's
+  scalars stay on the GPU.
+- **Parallel runs.** Every rank sends its matrix (with the couplings across processor and cyclic
+  boundaries) to the master rank, which solves the global system on the GPU and returns each
+  rank's part; residuals and convergence stay distributed.
+- **Fallback.** Asymmetric matrices, other coupled boundaries (cyclicAMI, mapped), no GPU, and a
+  GPU solve that fails or stops converging are solved by OpenFOAM's GAMG with the same controls,
+  said once in the log. A stalled solve is finished by GAMG from where the GPU left it, to the
+  relTol of the whole solve, and keeps its own initial residual in the log.
+- **Changing meshes.** The plug-in keeps one plan per mesh (global numbering, matrix pattern,
+  multigrid hierarchy) and compares a fingerprint of each rank's addressing on every solve; when
+  any rank's mesh has changed, every rank rebuilds it together. Runs with adaptive mesh refinement
+  use GAMG, because each refinement would rebuild the plan on one CPU core.
+- **Build.** FluidCraft compiles it from the source in the app with the installation's `wmake`
+  and Apple's command line developer tools, into `FOAM_USER_LIBBIN`, on first use or from
+  Settings › Tools. A case that uses it only runs where the plug-in is installed.
+- **Floating-point traps.** OpenFOAM traps floating-point exceptions (`FOAM_SIGFPE`) and Apple's
+  GPU driver does arithmetic that would trip them (on Apple silicon a trap arrives as SIGILL), so
+  traps are off inside every call into Metal and OpenFOAM's settings are restored afterwards.
+
+On an M3 Pro (6 performance cores, 3 December 2026, plug-in version 1, timed with a harness that
+was not kept):
+
+| Case (M3 Pro) | GAMG | GPU | |
+|---|---|---|---|
+| Transient pipe, 394k cells, 6 ranks: pressure solve | 86.8 ms | 46.7 ms | 1.86× |
+| … time step (two pressure correctors) | 301 ms | 221 ms | **1.36×** |
+| Steady pipe, 6 ranks: pressure solve | 24.6 ms | 31.3 ms | 0.79× |
+| … iteration | 132 ms | 137 ms | 0.96× |
+| Transient pipe, 1 core: pressure solve / time step | 634 / 1766 ms | 84 / 670 ms | 7.6× / 2.6× |
+| Steady pipe, 1 core: pressure solve | 147 ms | ~42 ms | 3.5× |
+
+On an M5 Max (6 super and 12 performance cores, 40-core GPU; OpenFOAM v2606, plug-in version 3;
+6 December 2026). `Scripts/gpu-benchmark.sh 1 6 18` writes the same pipe (393,774 cells) the way
+FluidCraft writes it, runs 40 iterations or time steps (Δt = 1 ms, two pressure correctors) with
+GAMG and with the plug-in, and averages OpenFOAM's own wall-clock profiling over steps 21–40:
+
+| Pipe (M5 Max) | Ranks | GAMG: step / pressure | GPU: step / pressure | Speed-up: step / pressure |
+|---|---|---|---|---|
+| Transient | 1 | 1270 / 750 ms | 582 / 61 ms | **2.18×** / 12.3× |
+| Transient | 6 | 264 / 142 ms | 173 / 53 ms | **1.53×** / 2.68× |
+| Transient | 18 | 159 / 91 ms | 141 / 64 ms | 1.13× / 1.41× |
+| Steady | 1 | 528 / 77 ms | 481 / 27 ms | 1.10× / 2.91× |
+| Steady | 6 | 115 / 16 ms | 123 / 21 ms | 0.93× / 0.77× |
+| Steady | 18 | 84 / 15 ms | 79 / 21 ms | 1.06× / 0.75× |
+
+The 1- and 6-rank rows repeated within about 6 % over four runs; runs on all 18 cores varied much
+more (GAMG's transient step measured 159–221 ms), so the 18-rank rows are approximate. The
+GPU's lead shrinks as ranks are added, because GAMG gets faster while the GPU solve stays on one
+rank; on 18 ranks it is still ahead for transient runs. Steady runs gain nothing on several ranks,
+as on the M3 Pro. These measurements also found that the final pressure corrector on 18 ranks could
+stall at 32-bit round-off (GAMG had to finish 30 of 80 solves): since version 3, a field whose GPU
+pass makes no progress asks for at least a tenfold reduction per pass from then on, and none of the
+runs above needed GAMG.
+
+Same answers: the transient pipe on 6 ranks differs from GAMG by at most 2.5·10⁻⁵ (velocity) and
+4.9·10⁻⁴ (pressure) of each field's range after 20 steps; pitzDaily (12k cells, steady) converges
+in 278 iterations against 283; the cavity differs by 3.4·10⁻⁸ of the lid speed, and 2 ranks
+differ from 1 rank by 5.8·10⁻⁷ (`GPUSolverTests`, which also checks the fallbacks: a GPU solve forced
+to stall, with a Jacobi weight of 0, is finished by GAMG to the requested relTol, and the solver named
+for an asymmetric matrix, U, hands it to GAMG). Scaling the coarse-grid correction cut the
+iterations per pressure solve from about 40 to 11. Steady runs gain nothing on 6 cores, as the
+ceiling predicted, so the default (**Automatic**) uses the GPU for transient runs only; the
+OpenFOAM page also offers Always and Never.
 
 The same profiling found that the wall shear stress and y⁺ were computed on every iteration
 (about 10 % of a steady run) although FluidCraft reads them only at the end. They now run
@@ -349,7 +421,7 @@ Notes:
 
 ## Build and install
 
-Requirements: macOS 15+, Xcode 16+ (Swift 6) to build, and these programs at run time. **Settings › Tools** in the app shows whether each is installed (path and version), opens its download page, copies its Terminal command, and installs it with Homebrew on request (it asks first and shows the output):
+Requirements: macOS 15+, Xcode 16+ (Swift 6) to build (on the macOS 27 SDK SwiftUI's macros ship only with Xcode, so the Command Line Tools alone cannot build the app: `Scripts/build-app.sh` switches to Xcode's toolchain by itself; for `swift build` and `swift test`, run `sudo xcode-select -s /Applications/Xcode.app` or set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`), and these programs at run time. **Settings › Tools** in the app shows whether each is installed (path and version), opens its download page, copies its Terminal command, and installs it with Homebrew on request (it asks first and shows the output):
 
 | Tool | Needed for | Homebrew command |
 |---|---|---|
@@ -364,7 +436,7 @@ Without OpenFOAM, FluidCraft can still set up cases, import and inspect meshes (
 ```bash
 Scripts/build-app.sh            # → dist/FluidCraft.app (release, ad-hoc signed)
 Scripts/build-app.sh install    # also copies it to /Applications
-swift test -c release           # unit tests; the OpenFOAM tests are skipped without an installation
+swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM are skipped without an installation
 ```
 
 The app icon is drawn by `Scripts/make-icon.swift` (`Assets/AppIcon.icns`). The bundle is ad-hoc signed for this Mac; distributing it to others needs a Developer ID signature and notarization.
@@ -454,6 +526,8 @@ Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log 
                        Python post-processing, DMD and noise, run comparison, sweeps and grid convergence,
                        surface check
 Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
+OpenFOAM/metalSolvers      GPU pressure solver for OpenFOAM (metalAMGPCG): OpenFOAM C++ solver + Objective-C++ Metal bridge,
+                       built on the user's Mac with wmake (build.sh)
 Sources/FluidCraftApp      SwiftUI app and Metal renderer
 Sources/FluidCraftCLI      batch interface
 Tests/FluidCraftTests      unit, round-trip and OpenFOAM integration tests
@@ -481,11 +555,11 @@ does not set up yet. The main gaps against Fluent, grouped by area:
 - Fluent's coupled pressure-based solver, pseudo-transient and FMG initialization have no OpenFOAM equivalent; OpenFOAM's segregated SIMPLE/PIMPLE/PISO and the density-based rhoCentralFoam are what FluidCraft drives.
 
 **Scale and performance**
-- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has no counterpart (OpenFOAM is CPU-only, and a GPU plug-in was measured not to pay off on Apple silicon; see above). The GPU runs FluidCraft's approximate live preview instead.
+- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has no counterpart: OpenFOAM builds and solves its equations on the CPU, and FluidCraft moves only the pressure solve to the Mac's GPU (its Metal plug-in: transient time steps about 1.5× faster on an M5 Max with 6 cores and 1.36× on an M3 Pro, no gain on steady runs; see above). The GPU also runs FluidCraft's approximate live preview.
 
 **Customisation, automation and post-processing**
 - UDFs and PyFluent: FluidCraft has JSON cases, a CLI, console commands, Python post-processing scripts, OpenFOAM coded conditions through raw dictionary text, and custom OpenFOAM stages.
-- Parametric studies and design points, adjoint optimisation, reduced-order models, Workbench coupling.
+- Design points beyond FluidCraft's one-parameter sweeps, adjoint optimisation, reduced-order models, Workbench coupling.
 
 **Pedigree**
 - Fluent has industrial validation across many sectors. The solver here is OpenFOAM, which is widely validated; FluidCraft's own contribution is checked by the benchmarks above.

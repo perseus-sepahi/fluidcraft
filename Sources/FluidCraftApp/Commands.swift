@@ -50,7 +50,8 @@ extension Workspace {
       /module <name>                         open a module (\(AppModule.allCases.map(\.rawValue).joined(separator: ", ")))
       /live [speed|vorticity|pressure] [coarse|medium|fine] [zoom]   live GPU preview of the open case
       /openfoam/run | write | load | clean   run, write, load results of, or clean the OpenFOAM case
-      /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields, endTime, deltaT, writeEvery
+      /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields, endTime, deltaT, writeEvery, gpuPressure
+      /tools/build-gpu-solver                build the Metal GPU pressure solver for OpenFOAM
       /openfoam/paraview                     open the case in ParaView
       /mesh/cad <path> [gmsh|snappy] [internal] [axis=0|1|2] [unit=mm]   import and mesh CAD (STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF)
       /cad/sample <name>                     open a CAD sample on the CAD Analysis page (\(CADSample.allCases.map(\.rawValue).joined(separator: ", ")))
@@ -135,6 +136,13 @@ extension Workspace {
             recomputeNoise()
         case "/solve/initialize-live":
             initializeFromLivePreview()
+        case "/tools/build-gpu-solver":
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    guard let env = try FoamDiscovery.discover().first?.resolve() else { throw SolverError("OpenFOAM is not installed.") }
+                    try MetalSolverPlugin.build(env) { m in DispatchQueue.main.async { self.log(m) } }
+                } catch { DispatchQueue.main.async { self.log("\(error)", .error) } }
+            }
         case "/module":
             if let a = arg(0), let m = AppModule.allCases.first(where: { $0.rawValue.lowercased() == a.lowercased() }) {
                 activeModule = m; selection = .module
@@ -320,6 +328,9 @@ extension Workspace {
             case "installation": setup.openfoam.installation = (v as NSString).expandingTildeInPath
             case "writeFormat": setup.openfoam.writeFormat = v
             case "initialFields": if let f = FoamInitialFields(rawValue: v) { setup.openfoam.initialFields = f }
+            case "gpuPressure":
+                if let m = FoamGPUSolverMode(rawValue: v) { setup.openfoam.gpuPressureSolver = m }
+                else { log("gpuPressure: " + FoamGPUSolverMode.allCases.map(\.rawValue).joined(separator: ", "), .warning) }
             case "endTime": setup.openfoam.endTime = Double(v)
             case "deltaT": setup.openfoam.deltaT = Double(v)
             case "writeEvery":

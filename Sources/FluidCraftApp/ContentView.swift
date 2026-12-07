@@ -36,7 +36,8 @@ struct ContentView: View {
         .toolbar { toolbar }
         .navigationTitle(ws.setup.title == "Untitled" ? "FluidCraft" : ws.setup.title)
         .navigationSubtitle(ws.mesh.map { "\($0.nCells) cells · \(ws.statusText)" } ?? ws.statusText)
-        .onChange(of: ws.setup) { _, _ in ws.isDirty = true }
+        .background(MainWindowAccessor(ws: ws))
+        .onChange(of: ws.hasUnsavedChanges, initial: true) { _, edited in ws.mainWindow?.isDocumentEdited = edited }
         .environmentObject(viewController)
         .onAppear { ws.viewController = viewController }
     }

@@ -276,6 +276,11 @@ struct FoamSolversSection: View {
     @Bindable var ws: Workspace
     var body: some View {
         Section("Linear Solvers (fvSolution › solvers)") {
+            Picker("Pressure on the GPU (Metal)", selection: $ws.setup.openfoam.gpuPressureSolver) {
+                ForEach(FoamGPUSolverMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            Text("FluidCraft's Metal plug-in solves pressure on the Mac's GPU (built once per OpenFOAM installation, Settings › Tools). Measured with 6 cores: transient runs about 1.5× faster per time step on an M5 Max and 1.36× on an M3 Pro, steady runs no faster, which is why Automatic uses it for transient runs only. Unsupported cases fall back to GAMG on their own.")
+                .font(.caption).foregroundStyle(.secondary)
             LinearSolverEditor(title: "Pressure (p / p_rgh)", value: $ws.setup.openfoam.pressureSolver)
             LinearSolverEditor(title: "Velocity (U)", value: $ws.setup.openfoam.velocitySolver)
             LinearSolverEditor(title: "Turbulence (k, ω, ε, ν̃)", value: $ws.setup.openfoam.turbulenceSolver)

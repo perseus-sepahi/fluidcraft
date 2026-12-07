@@ -28,6 +28,7 @@ struct ToolsSettingsView: View {
                     }
                 }
             }
+            GPUSolverSection()
             if !progress.isEmpty || !message.isEmpty {
                 Section(installing.map { "Installing \($0.name)…" } ?? "Install log") {
                     if !progress.isEmpty {

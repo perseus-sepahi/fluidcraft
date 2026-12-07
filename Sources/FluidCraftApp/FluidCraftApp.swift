@@ -43,6 +43,9 @@ struct FluidCraftApp: App {
                 .disabled(ws.isMeshing || ws.isRunning || !GmshDriver.isAvailable)
             }
             CommandGroup(replacing: .saveItem) {
+                // replacing .saveItem removes the standard Close; closing the case's window asks
+                // about unsaved changes and running jobs (WorkspaceClosing)
+                Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
                 Button("Save Case & Data") { ws.saveCase(as: false) }.keyboardShortcut("s")
                 Button("Save Case & Data As…") { ws.saveCase(as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Divider()
@@ -87,6 +90,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var ws: Workspace?
     func applicationWillFinishLaunching(_ notification: Notification) { LegacyPreferences.migrate() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Running work and unsaved changes are asked about first (Workspace.shouldQuit).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        ws?.shouldQuit() ?? .terminateNow
+    }
+    /// Nothing FluidCraft started is left running: a mesher, or an OpenFOAM stage still stopping.
+    func applicationWillTerminate(_ notification: Notification) { FoamProcess.terminateAll() }
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let u = urls.first else { return }
         if CasePackage.isCase(u) { ws?.openCase(url: u) } else { ws?.importMesh(url: u) }

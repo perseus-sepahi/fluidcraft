@@ -198,7 +198,7 @@ private func cubeSurface() -> TriSurface {
 @Suite struct FoamCaseWriterTests {
     func read(_ dir: URL, _ path: String) -> String { (try? String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)) ?? "" }
 
-    @Test func cavityCase() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func cavityCase() throws {
         let (mesh, setup) = try Benchmarks.cavityCase(re: 100, cells: 8)
         let dir = tempDir("cav")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -216,7 +216,7 @@ private func cubeSurface() -> TriSurface {
         #expect(back.nCells == mesh.nCells && back.nFaces == mesh.nFaces && back.owner == mesh.owner && back.neighbour == mesh.neighbour)
     }
 
-    @Test func applicationSelection() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func applicationSelection() throws {
         var (mesh, s) = try Benchmarks.cavityCase(re: 100, cells: 8)
         s.models.viscous = .kOmegaSST
         #expect(FoamCaseWriter.resolvedApplication(s) == .simpleFoam)
@@ -240,7 +240,7 @@ private func cubeSurface() -> TriSurface {
         _ = mesh
     }
 
-    @Test func boussinesqCase() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func boussinesqCase() throws {
         let (mesh, setup, _) = try Benchmarks.naturalConvectionCase(log10Ra: 4, cells: 8)
         let dir = tempDir("nc")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -252,7 +252,7 @@ private func cubeSurface() -> TriSurface {
         #expect(read(dir, "0/T").contains("uniform 301"))
     }
 
-    @Test func reportsBecomeFunctionObjects() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func reportsBecomeFunctionObjects() throws {
         var (mesh, s) = try Benchmarks.cavityCase(re: 100, cells: 8)
         var cd = ReportDefinition(name: "drag", kind: .dragCoefficient); cd.zones = [mesh.boundaryZones[0].name]
         var avg = ReportDefinition(name: "p avg", kind: .areaWeightedAverage); avg.zones = [mesh.boundaryZones[1].name]
@@ -373,7 +373,7 @@ private func cubeSurface() -> TriSurface {
         try check(m, s)
     }
 
-    @Test func regionSplitKeepsFaces() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func regionSplitKeepsFaces() throws {
         let (m, s) = try slabs(leftIsFluid: true)
         let (zones, fluids, solids) = try FoamCHTWriter.regionNames(m, s)
         #expect(fluids == ["fluid"] && solids == ["right"])
@@ -608,7 +608,7 @@ private func cubeSurface() -> TriSurface {
         #expect(FoamSettings.codeConstructs(in: "type fixedValue; value uniform 0;").isEmpty)
     }
 
-    @Test func allrunQuotesCustomStages() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func allrunQuotesCustomStages() throws {
         var (mesh, setup) = try Benchmarks.cavityCase(re: 100, cells: 4)
         setup.openfoam.customStages = [FoamCustomStage(phase: .afterSolve, command: "postProcess -func vorticity -latestTime"),
                                        FoamCustomStage(phase: .beforeSolve, command: "sh -c 'touch FLUIDCRAFT_PWNED'; touch FLUIDCRAFT_PWNED")]
@@ -629,7 +629,7 @@ private func cubeSurface() -> TriSurface {
 }
 
 @Suite struct DictionarySafetyTests {
-    @Test func keywordSettingsCannotCarryDirectives() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func keywordSettingsCannotCarryDirectives() throws {
         let (mesh, base) = try Benchmarks.cavityCase(re: 100, cells: 4)
         let dir = URL(fileURLWithPath: "/tmp/fluidcraft-kw-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: dir) }

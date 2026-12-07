@@ -1,5 +1,7 @@
 # FluidCraft
 
+[![CI](https://github.com/perseus-sepahi/fluidcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/perseus-sepahi/fluidcraft/actions/workflows/ci.yml)
+
 **A Mac interface for OpenFOAM®.** Computational fluid dynamics in one native macOS app: set up
 a flow or heat-transfer case, mesh it, solve it with OpenFOAM and look at the results.
 
@@ -35,6 +37,9 @@ Homebrew), or shows where to download them.
 - **Live preview on the GPU**: the flow of the case you are setting up, computed on the Mac's
   GPU many times a second (a lattice Boltzmann solver in Metal), so you see where it goes and
   whether it sheds vortices before starting an OpenFOAM run, and can start OpenFOAM from it.
+- **Pressure on the GPU in OpenFOAM**: a Metal plug-in that solves OpenFOAM's pressure equation
+  on the Mac's GPU, serial or parallel, with the same results: transient runs about 1.5× faster
+  per time step on an M5 Max with 6 cores and 2.2× on one core (1.36× on an M3 Pro with 6 cores).
 - **Results** in the app: contours, vectors, pathlines, cut planes, iso-surfaces, XY plots, forces
   and flow reports; step through and play the saved times of a transient run and write them to a
   movie; one-click export to ParaView.
@@ -81,14 +86,22 @@ leave that on). A local model through Ollama keeps even that on your Mac. Full p
 
 ## Building from source
 
-Requires macOS 15 and Xcode 16 (Swift 6).
+Requires macOS 15 and Xcode 16 or later (Swift 6). On the macOS 27 SDK the Command Line Tools
+alone cannot build the app, because SwiftUI's macros ship only with Xcode: `Scripts/build-app.sh`
+switches to Xcode's toolchain by itself, and for `swift test` select Xcode first
+(`sudo xcode-select -s /Applications/Xcode.app`) or set
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 ```bash
 Scripts/build-app.sh            # dist/FluidCraft.app, signed for this Mac only
 Scripts/build-app.sh install    # also copies it to /Applications
-swift build -c release -Xswiftc -enable-testing --build-tests
-swift test -c release -Xswiftc -enable-testing --skip-build   # OpenFOAM tests skip without OpenFOAM
+swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM skip without it
+Scripts/gpu-benchmark.sh 1 6    # GPU pressure solver against GAMG on 1 and 6 cores (needs OpenFOAM)
 ```
+
+Every push and pull request is built and tested on GitHub Actions ([CI](.github/workflows/ci.yml)).
+The runner has no OpenFOAM or Gmsh (and may have no Metal GPU), so the tests that need them run
+only on a Mac that has them.
 
 The [technical reference](Docs/Technical.md) covers every module and setting, the command-line
 tool (`FluidCraft.app/Contents/Helpers/fluidcraft`), the code layout and a comparison with

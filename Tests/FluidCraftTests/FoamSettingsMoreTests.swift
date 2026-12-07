@@ -56,7 +56,7 @@ import Foundation
 
     // MARK: Dictionaries (no OpenFOAM needed)
 
-    @Test func dictionariesAreWritten() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func dictionariesAreWritten() throws {
         let mesh = try channel(zones: [.init(name: "hot", kind: .fluid, box: [0.1, 0, -1, 0.2, 0.1, 1])])
         var s = duct(mesh)
         s.openfoam.turbulence = .kOmegaSSTLM
@@ -100,7 +100,7 @@ import Foundation
         #expect(FoamExpressionField(name: "a", expression: "p + 0.5*magSqr(U)").referencedFields == ["p", "U"])
     }
 
-    @Test func thermoCombinationIsChecked() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func thermoCombinationIsChecked() throws {
         let mesh = try channel(nx: 10, ny: 4)
         var s = duct(mesh, speed: 10)
         s.models.energy = true

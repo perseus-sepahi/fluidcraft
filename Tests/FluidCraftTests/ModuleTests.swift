@@ -40,7 +40,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         }
     }
 
-    @Test func windFarmLayout() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func windFarmLayout() throws {
         var w = WindFarmModule()
         w.rows = 2; w.columns = 2; w.cellsPerDiameter = 6
         let (mesh, s) = try w.build()
@@ -58,7 +58,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         return (0..<mesh.nCells).filter { Int(mesh.cellZone[$0]) == zi }.reduce(0.0) { $0 + q * mesh.cellVolumes[$1] }
     }
 
-    @Test func coolingModulesAreParametric() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func coolingModulesAreParametric() throws {
         var a = AirCooledHeatSinkModule()
         a.finCount = 5; a.power = 25; a.heatSinkMaterial = "copper"; a.cellSize = 0.0025
         let (ma, sa) = try a.build()
@@ -84,7 +84,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(partial.windFarm == WindFarmModule())
     }
 
-    @Test func pinnProblemFiles() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func pinnProblemFiles() throws {
         let (mesh, setup) = try Benchmarks.cavityCase(re: 100, cells: 8)
         let dir = scratch("pinn")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -114,7 +114,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         }
     }
 
-    @Test func pinnPredictionLoads() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func pinnPredictionLoads() throws {
         let (mesh, setup) = try Benchmarks.cavityCase(re: 100, cells: 6)
         let dir = scratch("pinnload")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -126,7 +126,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(abs(s.state.u[5].x - mesh.cellCentres[5].y) < 1e-12 && abs(s.state.p[7] - mesh.cellCentres[7].x) < 1e-12)
     }
 
-    @Test func assistantContext() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func assistantContext() throws {
         let (mesh, setup) = try Benchmarks.cavityCase(re: 100, cells: 4)
         let t = AIAssistant.caseContext(mesh: mesh, setup: setup, quality: MeshQuality.report(mesh), residuals: ["continuity": 1e-3],
                                         reports: ["cd": 1.2], recentLog: ["boom"])
@@ -135,7 +135,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(AISettings().model == "claude-opus-5-5" && AISettings().provider == .anthropic)
     }
 
-    @Test func caseWriterExtras() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func caseWriterExtras() throws {
         var (mesh, s) = try Benchmarks.cavityCase(re: 100, cells: 6)
         s.openfoam.courantNumber = true
         s.openfoam.lambda2 = true

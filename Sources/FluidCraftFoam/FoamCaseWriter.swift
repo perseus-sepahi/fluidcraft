@@ -96,8 +96,10 @@ public enum FoamCaseWriter {
     /// Write the case. `initial` supplies nonuniform initial fields (FluidCraft's standard
     /// initialization or a previous solution) on this mesh; nil writes uniform values.
     @discardableResult
+    /// `gpuPressure`: solve pressure with FluidCraft's Metal plug-in (the caller checked it is built).
     public static func write(mesh m: Mesh, setup inSetup: CaseSetup, to dir: URL, initial: FlowState? = nil,
-                             writeMesh: Bool = true, writeFields: Bool = true, startTime: Double = 0) throws -> FoamCaseReport {
+                             writeMesh: Bool = true, writeFields: Bool = true, startTime: Double = 0,
+                             gpuPressure: Bool = false) throws -> FoamCaseReport {
         var s = inSetup
         s.adopt(mesh: m)
         let bad = s.openfoam.invalidKeywordSettings
@@ -121,6 +123,7 @@ public enum FoamCaseWriter {
         }
         let w = Writer(mesh: m, setup: s, dir: dir, initial: initial, startTime: startTime)
         w.writesFields = writeFields
+        w.gpuPressure = gpuPressure
         try w.prepare()
         if writeMesh {
             var kinds: [String: ZoneKind] = [:]
@@ -330,6 +333,8 @@ final class Writer {
     /// system/<region>), and its interface patches → (neighbour region, neighbour patch).
     let region: String?
     let interfaces: [String: (region: String, patch: String)]
+    /// Pressure solved by the Metal plug-in (metalAMGPCG).
+    var gpuPressure = false
 
     init(mesh: Mesh, setup: CaseSetup, dir: URL, initial: FlowState?, startTime: Double,
          region: String? = nil, interfaces: [String: (region: String, patch: String)] = [:], app appOverride: FoamApplication? = nil) {
@@ -1818,6 +1823,8 @@ final class Writer {
             t += "        smoother        \(l.smoother);\n        nSweeps         \(max(1, l.nSweeps));\n"
         case "diagonal":
             return "    \(name)\n    {\n        solver          diagonal;\n    }\n"
+        case MetalSolverPlugin.solverName:
+            break
         default:
             t += "        preconditioner  \(l.preconditioner);\n"
         }
@@ -1834,7 +1841,9 @@ final class Writer {
             t += solverEntry("U", o.velocitySolver) + solverEntry("e", o.energySolver)
             for f in turbulenceFieldNames { t += solverEntry(f, o.turbulenceSolver) }
         } else {
-            t += solverEntry(pName, o.pressureSolver) + solverEntry("\(pName)Final", o.pressureSolver, final: true)
+            var pSolver = o.pressureSolver
+            if gpuPressure { pSolver.solver = MetalSolverPlugin.solverName }
+            t += solverEntry(pName, pSolver) + solverEntry("\(pName)Final", pSolver, final: true)
             if thermal { t += "    \"rho.*\"\n    {\n        solver          diagonal;\n    }\n" }
             if report.runsPotentialFoam { t += solverEntry("Phi", o.pressureSolver) }
             t += solverEntry("U", o.velocitySolver) + solverEntry("UFinal", o.velocitySolver, final: true)
@@ -2204,6 +2213,11 @@ final class Writer {
         if !o.customFunctions.isEmpty { functions += o.customFunctions + "\n" }
 
         var t = FoamFile.header("dictionary", "controlDict", location: "system")
+        if gpuPressure {
+            t += "// pressure is solved on the GPU by FluidCraft's Metal plug-in (metalAMGPCG). To run this case where\n"
+                + "// the plug-in is not installed, delete this libs line and use GAMG for p in system/fvSolution.\n"
+                + "libs            (\(MetalSolverPlugin.libraryName));\n\n"
+        }
         t += """
         application     \(app.rawValue);
 

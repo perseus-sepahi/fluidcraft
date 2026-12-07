@@ -25,7 +25,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(abs(a.epsilon(Vec3(0, 0, 30)) - us * us * us / (ABLProfile.kappa * 30.05)) < 1e-12)
     }
 
-    @Test func windFarmTutorialCase() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func windFarmTutorialCase() throws {
         let t = try #require(TutorialCatalog.all.first { $0.id == "wind-farm" })
         let (mesh, setup) = try t.build()
         let disks = setup.cellZones.filter { $0.value.actuatorDisk != nil }
@@ -56,7 +56,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(fv.contains("diskArea        4") && fv.contains("Ct              0.75") && fv.contains("(2 1 1)"))
     }
 
-    @Test func radiationCase() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func radiationCase() throws {
         var (mesh, setup, _) = try Benchmarks.naturalConvectionCase(log10Ra: 4, cells: 8)
         setup.openfoam.radiation.model = .fvDOM
         setup.openfoam.radiation.emissivity = 0.8
@@ -127,7 +127,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(maxErr < 0.05, "OpenFOAM max |T - exact| = \(maxErr)")
     }
 
-    @Test func twoFluidsOneSolid() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func twoFluidsOneSolid() throws {
         // air | aluminium wall | water: each fluid material becomes its own region
         let mesh = try BlockMeshSpec(x: BlockAxis(from: 0, to: 3, cells: 30), y: BlockAxis(from: 0, to: 1, cells: 2), depth: 0.1,
                                      cellZones: [.init(name: "wall", kind: .solid, box: [1, -1, -1, 2, 2, 2]),
@@ -187,7 +187,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         #expect(sch.contains("grad(h)") && sch.contains("cellLimited Gauss linear 1"))
     }
 
-    @Test func engineeringTutorialsBuild() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func engineeringTutorialsBuild() throws {
         for id in ["chip-air", "chip-liquid"] {
             let t = try #require(TutorialCatalog.all.first { $0.id == id })
             let (mesh, setup) = try t.build()
@@ -198,7 +198,7 @@ private func text(_ dir: URL, _ path: String) -> String {
         }
     }
 
-    @Test func facePyramidCheck() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func facePyramidCheck() throws {
         let (mesh, _) = try Benchmarks.cavityCase(re: 100, cells: 6)
         #expect(MeshQuality.report(mesh).invertedFacePyramids == 0)
         // push the interior node pair at (0.5, 0.5) through the next column of cells: they fold

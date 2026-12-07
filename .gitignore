@@ -8,3 +8,6 @@ Validation/runs/
 # distribution files (built by Scripts/build-app.sh release)
 macOS/Direct/*.dmg
 macOS/Direct/*.zip
+OpenFOAM/metalSolvers/Make/darwin*
+OpenFOAM/metalSolvers/Make/fcmetal-*
+OpenFOAM/metalSolvers/lnInclude

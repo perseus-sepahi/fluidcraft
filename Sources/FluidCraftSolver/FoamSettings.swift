@@ -583,6 +583,22 @@ public struct FoamRadiation: Codable, Sendable, Equatable {
 /// Everything OpenFOAM needs beyond the shared FluidCraft setup. Every field has a
 /// default that reproduces the FluidCraft setup as closely as OpenFOAM allows; the rest of the
 /// knobs are what an OpenFOAM user edits in `system/` and `constant/` by hand.
+/// When OpenFOAM solves pressure on the Mac's GPU (FluidCraft's Metal plug-in, metalAMGPCG).
+public enum FoamGPUSolverMode: String, Codable, CaseIterable, Sendable {
+    /// Transient runs, where it was measured faster (steady runs gain nothing).
+    case automatic
+    case always
+    case never
+
+    public var displayName: String {
+        switch self {
+        case .automatic: return "Automatic (transient runs)"
+        case .always: return "Always"
+        case .never: return "Never (OpenFOAM's GAMG)"
+        }
+    }
+}
+
 public struct FoamSettings: Codable, Sendable, Equatable {
     // Installation and case location
     /// `.app` bundle, tree root or `etc/bashrc`; empty = the newest one found.
@@ -617,6 +633,8 @@ public struct FoamSettings: Codable, Sendable, Equatable {
     // Discretisation and linear solvers
     public var schemes = FoamSchemeOverrides()
     public var pressureSolver = FoamLinearSolver.pressure
+    /// Pressure on the GPU (Metal plug-in): replaces the pressure solver above when it applies.
+    public var gpuPressureSolver: FoamGPUSolverMode = .automatic
     public var velocitySolver = FoamLinearSolver.transport
     public var turbulenceSolver = FoamLinearSolver.transport
     /// PBiCGStab/DILU copes with the diffusion-dominated first iterations of heat-transfer cases.

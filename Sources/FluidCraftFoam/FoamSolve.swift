@@ -68,12 +68,15 @@ public final class FoamSolve: @unchecked Sendable {
         let continuing = o.continueFromLatestTime && hasMesh && (latest?.value ?? 0) > 0
         let report: FoamCaseReport
         var residuals = startResiduals, reports = startReports
+        let gpu = MetalSolverPlugin.shouldUse(setup, application: FoamCaseWriter.resolvedApplication(setup), environment: env, log: log)
+        if gpu { log("Pressure is solved on the GPU (Metal).") }
         if continuing, let latest {
-            report = try FoamCaseWriter.write(mesh: mesh, setup: setup, to: dir, writeMesh: false, writeFields: false, startTime: latest.value)
+            report = try FoamCaseWriter.write(mesh: mesh, setup: setup, to: dir, writeMesh: false, writeFields: false,
+                                              startTime: latest.value, gpuPressure: gpu)
             log("Continuing from time \(latest.name) in \(dir.path)")
         } else {
             FoamCasePreparation.clean(dir)
-            report = try FoamCaseWriter.write(mesh: mesh, setup: setup, to: dir, initial: initial)
+            report = try FoamCaseWriter.write(mesh: mesh, setup: setup, to: dir, initial: initial, gpuPressure: gpu)
             residuals = ResidualHistory(); reports = ReportHistory()
             log("Wrote \(report.application.rawValue) case (\(report.turbulence.rawValue)) to \(dir.path)")
         }

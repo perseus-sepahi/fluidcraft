@@ -104,6 +104,18 @@ public final class FoamProcess {
 
     public var processIdentifier: Int32 { process.processIdentifier }
 
+    /// Every stage that is running, so that none outlives FluidCraft.
+    private static let liveLock = NSLock()
+    nonisolated(unsafe) private static var live: [ObjectIdentifier: FoamProcess] = [:]
+
+    /// Ask every stage that is still running to stop (FluidCraft is quitting).
+    public static func terminateAll() {
+        liveLock.lock()
+        let running = Array(live.values)
+        liveLock.unlock()
+        for p in running { p.terminate() }
+    }
+
     /// Run to completion, calling `onLine` for every complete line of output (from a
     /// background queue). Returns the exit status. Blocking — call from a worker thread.
     public func run(onLine: @escaping (String) -> Void) -> Int32 {
@@ -132,6 +144,9 @@ public final class FoamProcess {
             try? logHandle?.close()
             return -1
         }
+        let id = ObjectIdentifier(self)
+        Self.liveLock.lock(); Self.live[id] = self; Self.liveLock.unlock()
+        defer { Self.liveLock.lock(); Self.live[id] = nil; Self.liveLock.unlock() }
         process.waitUntilExit()
         // The child has exited but the pipe may still hold buffered output; wait for EOF
         // (bounded, in case a grandchild inherited the pipe and lingers).

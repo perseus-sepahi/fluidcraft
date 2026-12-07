@@ -147,7 +147,18 @@ final class Workspace {
     var reportHistory = ReportHistory()
     var graphicsTab: GraphicsTab = .viewport
     var documentURL: URL?
+    /// A new mesh or new results since the case was opened or saved (setup and surface edits are
+    /// found by comparing with `savedSetup` and `savedSurfaces`; see `hasUnsavedChanges`).
     var isDirty = false
+    /// The setup and surfaces as last opened or saved, so edits that return to them leave the case clean.
+    var savedSetup = CaseSetup()
+    var savedSurfaces: [NamedSurface] = []
+    /// The user already chose to close the case's window (Save or Don't Save), so quitting does not ask again.
+    @ObservationIgnored var closeConfirmed = false
+    /// Console commands from FLUIDCRAFT_SCRIPT are running: nothing asks to save.
+    @ObservationIgnored var scripted = false
+    /// The window that shows the case (for its close button's edited dot).
+    @ObservationIgnored weak var mainWindow: NSWindow?
     var meshQuality: MeshQualityReport?
     /// Cells over checkMesh's limits (computed in the background after a mesh loads).
     var problemCells: MeshProblemCells?
@@ -246,7 +257,9 @@ final class Workspace {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.runScript(cmds) }
             return
         }
+        scripted = true
         execute(first)
+        scripted = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.runScript(Array(cmds.dropFirst())) }
     }
 

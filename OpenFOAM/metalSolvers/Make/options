@@ -1,0 +1,3 @@
+EXE_INC = -Ibridge
+
+LIB_LIBS = -L$(FCMETAL_DIR) -lfcMetalBridge -framework Metal -framework Foundation

@@ -27,7 +27,7 @@ import Foundation
         return (mesh, s)
     }
 
-    @Test func dictionariesAreWritten() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func dictionariesAreWritten() throws {
         var (mesh, s) = try cavity()
         var r = FoamSetFieldsRegion(name: "blob")
         r.a = [0.4, 0.4, -1]; r.b = [0.6, 0.6, 1]; r.values = [FoamFieldValue(field: "U", vector: [0.5, 0, 0]), FoamFieldValue(field: "p", scalar: 1.225)]

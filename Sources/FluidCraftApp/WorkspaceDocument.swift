@@ -19,7 +19,7 @@ extension Workspace {
     // MARK: Tutorials
 
     func loadTutorial(_ t: Tutorial) {
-        guard !isRunning else { return }
+        guard !isRunning, !isMeshing, confirmReplacingCase() else { return }
         isMeshing = true
         statusText = "Preparing \(t.title)…"
         log("Loading tutorial: \(t.title)", .command)
@@ -42,6 +42,7 @@ extension Workspace {
                     self.log(t.summary)
                     self.log("Next: review Setup, then Solution › Run Calculation (⌘R). Results › Contours shows \(t.suggestedField).")
                     self.selection = .boundaries
+                    self.markSaved()     // a fresh tutorial has nothing to save until it is changed
                 }
             } catch {
                 DispatchQueue.main.async { self.isMeshing = false; self.statusText = "Ready"; self.log("\(error)", .error) }
@@ -52,7 +53,7 @@ extension Workspace {
     // MARK: Case files
 
     func newCase() {
-        guard !isRunning else { return }
+        guard !isRunning, !isMeshing, confirmReplacingCase() else { return }
         mesh = nil; solver = nil; post = nil; initialized = false
         setup = CaseSetup()
         residuals = ResidualHistory(); reportHistory = ReportHistory()
@@ -60,6 +61,7 @@ extension Workspace {
         scene = SceneContent()
         activeModule = .customCase
         selection = .meshGeneration
+        markSaved()
         log("New case.", .command)
     }
 
@@ -81,9 +83,9 @@ extension Workspace {
                                          module: activeModule, moduleParameters: moduleParams)
             try JSONEncoder().encode(extras).write(to: dir.appendingPathComponent("workspace.json"))
             documentURL = dir
-            isDirty = false
+            markSaved()
             NSDocumentController.shared.noteNewRecentDocumentURL(dir)
-            log("Wrote case\(initialized ? " and data" : "") to \(dir.path)")
+            log("Wrote case\(withData != nil ? " and data" : "") to \(dir.path)")
         } catch { log("Save failed: \(error)", .error) }
     }
 
@@ -96,7 +98,7 @@ extension Workspace {
     }
 
     func openCase(url dir: URL) {
-        guard !isRunning else { return }
+        guard !isRunning, !isMeshing, confirmReplacingCase() else { return }
         do {
             let pkg = try CasePackage.read(dir)
             let s = pkg.setup, m = pkg.mesh
@@ -125,7 +127,7 @@ extension Workspace {
                 refreshDisplay()
                 log("Read data: iteration \(solver.iteration)\(setup.general.time == .transient ? String(format: ", flow time %.5g s", solver.state.time) : "")")
             }
-            isDirty = false
+            markSaved()
             selection = .general
         } catch { log("Open failed: \(error)", .error) }
     }

@@ -1,0 +1,30 @@
+# Continuous integration: every push to main and every pull request builds FluidCraft (app,
+# command-line tool and libraries) and runs its tests on a fresh Mac with Xcode 27.
+# OpenFOAM and Gmsh are not installed on the runner, so the tests that need them skip; run the
+# whole suite on a Mac that has them: swift test -c release -Xswiftc -enable-testing
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: swift --version
+      - name: Build the app, the command-line tool and the libraries
+        run: swift build -c release -Xswiftc -enable-testing
+      - name: Test
+        run: swift test -c release -Xswiftc -enable-testing

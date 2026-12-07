@@ -11,6 +11,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/dist/FluidCraft.app"
 cd "$ROOT"
 
+# SwiftUI's macros (@State is one on the macOS 27 SDK) ship with Xcode, not with the Command Line
+# Tools, so build with Xcode's toolchain when the Command Line Tools are the active developer directory.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] \
+   && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    echo "==> Using Xcode's toolchain ($DEVELOPER_DIR)"
+fi
+
 echo "==> Building release products"
 swift build -c release --product FluidCraft
 swift build -c release --product fluidcraft-cli
@@ -29,7 +37,12 @@ cp "$BIN/fluidcraft-cli" "$APP/Contents/Helpers/fluidcraft"
 cp "$ROOT/Assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Assets/Credits.rtf" "$APP/Contents/Resources/Credits.rtf"   # shown in the About box
 ditto "$ROOT/Docs/Guide" "$APP/Contents/Resources/Guide"
-VERSION="1.2"
+# the GPU pressure solver's source, compiled on the user's Mac for their OpenFOAM (no build products)
+mkdir -p "$APP/Contents/Resources/metalSolvers/Make" "$APP/Contents/Resources/metalSolvers/bridge"
+cp "$ROOT"/OpenFOAM/metalSolvers/{build.sh,metalAMGPCG.C,metalAMGPCG.H} "$APP/Contents/Resources/metalSolvers/"
+cp "$ROOT"/OpenFOAM/metalSolvers/Make/{files,options} "$APP/Contents/Resources/metalSolvers/Make/"
+cp "$ROOT"/OpenFOAM/metalSolvers/bridge/FCMetal.{h,mm} "$APP/Contents/Resources/metalSolvers/bridge/"
+VERSION="1.3"
 SIGN_ID="Developer ID Application: MOHAMMADREZA SEPAHI (ZY74XX7D42)"
 BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 

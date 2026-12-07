@@ -1,13 +1,17 @@
 import Testing
 import Foundation
+import Metal
 @testable import FluidCraftMesh
 @testable import FluidCraftSolver
 @testable import FluidCraftFoam
 @testable import FluidCraftLive
 
+/// A Metal GPU (some virtual Macs, such as CI runners, have none).
+let hasMetal = MTLCreateSystemDefaultDevice() != nil
+
 /// The live preview's lattice Boltzmann solver on the Metal GPU, checked against exact and
 /// published results.
-@Suite(.serialized) struct LiveSolverTests {
+@Suite(.serialized, .enabled(if: hasMetal)) struct LiveSolverTests {
     /// 2D channel between bounce-back walls, uniform inlet, fixed-pressure outlet: the developed
     /// profile is the Poiseuille parabola and every section carries the same flow.
     @Test func channelDevelopsPoiseuilleProfile() throws {

@@ -194,7 +194,7 @@ extension Workspace {
 
     /// Mesh the CAD, set up the case and optionally run it with OpenFOAM.
     func buildCADAnalysis(run: Bool) {
-        guard !isMeshing, !isRunning, !cadSpec.path.isEmpty else { return }
+        guard !isMeshing, !isRunning, !cadSpec.path.isEmpty, confirmReplacingCase() else { return }
         let spec = cadSpec
         let base = setup
         isMeshing = true

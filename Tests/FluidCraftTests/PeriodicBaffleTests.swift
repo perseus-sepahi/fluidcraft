@@ -51,7 +51,7 @@ import Foundation
         return Reports.evaluate(r, solver: s)
     }
 
-    @Test func periodicEntriesAreWritten() throws {
+    @Test(.enabled(if: hasOpenFOAM)) func periodicEntriesAreWritten() throws {
         let mesh = try channel()
         var s = duct(mesh)
         s.boundaries["inlet"]!.periodic = PeriodicLink(partner: "outlet")

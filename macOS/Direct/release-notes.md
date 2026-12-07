@@ -1,13 +1,10 @@
-FluidCraft 1.0 is the first public release: computational fluid dynamics for the Mac, with OpenFOAM as the solver.
+FluidCraft 1.3 solves OpenFOAM's pressure equation on the Mac's GPU, and no longer loses work when you close the window, quit or switch cases.
 
-## What's in it
+## What's new
 
-- **Modules**: wind farm (actuator disks), wind-turbine rotor (MRF), air-cooled heat sink and liquid cold plate (conjugate heat transfer), and CAD analysis that meshes and sets up your STEP, IGES or STL model.
-- **Setup**: laminar and turbulent flow (k-ε, k-ω SST, Spalart–Allmaras, LES/DES), heat transfer and buoyancy, compressible and supersonic flow, solid, porous and rotating zones, periodic boundaries.
-- **Meshing**: blockMesh, Gmsh and snappyHexMesh, prism layers from a y⁺ target, and Fluent, Gmsh and OpenFOAM mesh import through OpenFOAM's own converters.
-- **Results**: contours, vectors, pathlines, cut planes, XY plots, reports, ParaView export, Python post-processing scripts.
-- **Tutorials and a validation suite** against published benchmarks, physics-informed neural networks, and an optional AI assistant.
-- A **Start page**, step status in the sidebar, a live OpenFOAM status, **Settings › Tools** to install OpenFOAM and Gmsh, and a built-in user guide (Help › FluidCraft Guide).
+- **Pressure on the GPU in OpenFOAM.** A Metal plug-in (`metalAMGPCG`) solves the pressure equation on the Mac's GPU, in serial and parallel runs, with the same results as OpenFOAM's GAMG. Transient runs were measured about 1.5× faster per time step on an M5 Max with 6 cores, 2.2× on one core, and 1.36× on an M3 Pro with 6 cores. Steady runs gain nothing, so the default (Automatic) uses it for transient runs only; OpenFOAM page › Linear Solvers also offers Always and Never. FluidCraft builds the plug-in for your OpenFOAM on first use (about half a minute), or from Settings › Tools. Anything it does not support, and any solve it cannot finish, goes to OpenFOAM's GAMG.
+- **Unsaved changes.** FluidCraft asks to save before New Case, Open, a tutorial, a module or a CAD analysis replaces the open case, and before the window closes or FluidCraft quits. The close button shows a dot while there are unsaved changes.
+- **Quitting during a run.** Closing the window or quitting while OpenFOAM, PINN training or a Python script is running asks first, stops the run cleanly, then offers to save.
 
 ## Install
 
@@ -17,10 +14,6 @@ FluidCraft 1.0 is the first public release: computational fluid dynamics for the
 
 ## Requirements
 
-macOS 15 or later on Apple silicon. OpenFOAM (ESI release, v2406 or newer) and Gmsh; ParaView and Python are optional.
-
-## Formerly Curlew
-
-FluidCraft was called Curlew during development. Cases saved as `.curlew` open, and Curlew's settings and AI keys carry over on first launch.
+macOS 15 or later on Apple silicon. OpenFOAM (ESI release, v2406 or newer) and Gmsh; ParaView and Python are optional. Building the GPU pressure solver needs Apple's command line developer tools (`xcode-select --install`); without them, runs use GAMG.
 
 FluidCraft is free and open source under the GNU GPL v3. Signed and notarized by Apple.
