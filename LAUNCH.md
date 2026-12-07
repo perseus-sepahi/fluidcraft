@@ -1,5 +1,23 @@
 # FluidCraft launch record
 
+## 1.3 — 6 December 2026
+
+Pressure on the GPU in OpenFOAM: the Metal plug-in `metalAMGPCG` (32-bit multigrid-preconditioned
+CG inside OpenFOAM's 64-bit residual loop; GAMG finishes anything it cannot), built per OpenFOAM
+installation and used for transient runs by default. Measured on an M5 Max with
+`Scripts/gpu-benchmark.sh`: transient time steps 2.18× faster on 1 rank and 1.53× on 6. Before
+release, that benchmark found the final pressure corrector stalling at 32-bit round-off on 18 ranks
+(GAMG finished 30 of 80 solves); plug-in version 3 fixes it. Also: save prompts before a case is
+replaced, the window closes or FluidCraft quits; closing or quitting during a run stops OpenFOAM
+cleanly; File › Close is back; CI on GitHub Actions (Xcode 27). First release built on the M5 Max
+(notary keychain profile and gh's `workflow` scope set up for it).
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.3 (31) | GitHub release `v1.3`: `FluidCraft.dmg` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.3
+
 ## 1.2 — 2 December 2026
 
 Saved-time bar and MP4 movies; PDF/HTML report and interactive 3D web page; run comparison, grid
