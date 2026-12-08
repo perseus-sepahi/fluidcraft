@@ -130,7 +130,12 @@ struct DisplaySettings: Equatable {
 @Observable
 final class Workspace {
     var mesh: Mesh?
-    var setup = CaseSetup()
+    var setup = CaseSetup() {
+        didSet { recordEdit(from: EditableState(setup: oldValue, modules: moduleParams, surfaces: namedSurfaces)) }
+    }
+    /// Edit › Undo and Redo of setup, module and surface edits (WorkspaceUndo).
+    @ObservationIgnored let history = EditHistory<EditableState>(read: { EditableState() }, write: { _ in })
+    var undoMenu = UndoMenuState()
     /// The current flow solution: OpenFOAM results read back, or initial fields after Initialize.
     var solver: Solution?
     /// `solver` holds OpenFOAM results (not just initial fields).
@@ -170,7 +175,9 @@ final class Workspace {
     var meshSource = ""
     var display = DisplaySettings()
     var scene = SceneContent()
-    var namedSurfaces: [NamedSurface] = []
+    var namedSurfaces: [NamedSurface] = [] {
+        didSet { recordEdit(from: EditableState(setup: setup, modules: moduleParams, surfaces: oldValue)) }
+    }
     var xyPlot: XYPlotData?
     var lastReportText = ""
     var statusText = "Ready"
@@ -186,7 +193,9 @@ final class Workspace {
     var foamUnapprovedContent: [String] = []
     /// Module selected in the ribbon, and every module's parameters.
     var activeModule: AppModule = .customCase
-    var moduleParams = ModuleParameters()
+    var moduleParams = ModuleParameters() {
+        didSet { recordEdit(from: EditableState(setup: setup, modules: oldValue, surfaces: namedSurfaces)) }
+    }
     /// Live Preview tab: the GPU lattice Boltzmann preview of the open case.
     var live = LivePreviewModel()
     var moduleCores = max(1, min(8, ProcessInfo.processInfo.activeProcessorCount / 2))
@@ -239,6 +248,7 @@ final class Workspace {
     @ObservationIgnored weak var viewController: ViewController?
 
     init() {
+        configureHistory()
         log("FluidCraft \(Workspace.version) — CFD for macOS: setup, meshing, pre- and post-processing; OpenFOAM solves", .info)
         log("Start with Mesh Generation (blockMesh, Gmsh, snappyHexMesh), or File > Import Mesh (Fluent .msh, Gmsh .msh, OpenFOAM polyMesh).", .info)
         if let exe = GmshDriver.executable { log("Gmsh found: \(exe.path)", .info) }
@@ -281,6 +291,7 @@ final class Workspace {
     func setMesh(_ m: Mesh, source: String) {
         if meshEditingBlocked { return }
         mesh = m
+        startNewHistory()
         meshSource = source
         setup.adopt(mesh: m)
         solver = nil

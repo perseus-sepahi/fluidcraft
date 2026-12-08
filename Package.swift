@@ -17,6 +17,10 @@ let package = Package(
         .executable(name: "fluidcraft-cli", targets: ["FluidCraftCLI"]),
         .library(name: "FluidCraftSolver", targets: ["FluidCraftSolver"]),
     ],
+    dependencies: [
+        // Update checks for the app (Sparkle 2; MIT licence). Only the app links it.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+    ],
     targets: [
         // Unstructured polyhedral mesh, geometry, quality, importers and mesh generation.
         .target(name: "FluidCraftMesh", swiftSettings: numeric),
@@ -31,7 +35,8 @@ let package = Package(
         .target(name: "FluidCraftLive", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
         .executableTarget(
             name: "FluidCraftApp",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive",
+                           .product(name: "Sparkle", package: "Sparkle")],
             swiftSettings: plain
         ),
         .executableTarget(

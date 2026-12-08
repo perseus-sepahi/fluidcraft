@@ -18,7 +18,14 @@ FluidCraft is free and open source under the GNU GPL v3.
 
 **[Download FluidCraft for Mac](https://github.com/perseus-sepahi/fluidcraft/releases/latest/download/FluidCraft.dmg)**:
 macOS 15 or later, Apple silicon, signed and notarized. Open the disk image and drag FluidCraft
-to Applications.
+to Applications. Or install it with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask perseus-sepahi/tap/fluidcraft
+```
+
+FluidCraft › Check for Updates… finds new versions, and FluidCraft can check on its own (it asks
+the second time you open it).
 
 FluidCraft needs **OpenFOAM** and **Gmsh** to solve and mesh. On first launch the Start page says
 whether they are installed, and **Settings › Tools** installs them with one click (through
@@ -40,6 +47,7 @@ Homebrew), or shows where to download them.
 - **Pressure on the GPU in OpenFOAM**: a Metal plug-in that solves OpenFOAM's pressure equation
   on the Mac's GPU, serial or parallel, with the same results: transient runs about 1.5× faster
   per time step on an M5 Max with 6 cores and 2.2× on one core (1.36× on an M3 Pro with 6 cores).
+  It comes ready-made for OpenFOAM v2606; for other versions FluidCraft builds it.
 - **Results** in the app: contours, vectors, pathlines, cut planes, iso-surfaces, XY plots, forces
   and flow reports; step through and play the saved times of a transient run and write them to a
   movie; one-click export to ParaView.
@@ -73,9 +81,11 @@ The full tables, with the meshes and settings used, are in the [technical refere
 ## Privacy
 
 FluidCraft has no accounts, analytics or server of its own, and your cases stay on your Mac. It
-connects to the internet only when you ask it to: installing tools with Homebrew, or sending a
+connects to the internet only when you ask it to: installing tools with Homebrew, sending a
 question to the AI provider you chose in Settings › AI (with a summary of the open case if you
-leave that on). A local model through Ollama keeps even that on your Mac. Full policy:
+leave that on), or checking for updates. A local model through Ollama keeps even AI questions on
+your Mac. An update check, when you ask for one or let FluidCraft check on its own, downloads the
+list of releases from GitHub and sends nothing about your Mac or your cases. Full policy:
 [perseus-sepahi.github.io/software/fluidcraft/privacy](https://perseus-sepahi.github.io/software/fluidcraft/privacy/).
 
 ## Help and support
@@ -99,6 +109,11 @@ swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM skip
 Scripts/gpu-benchmark.sh 1 6    # GPU pressure solver against GAMG on 1 and 6 cores (needs OpenFOAM)
 ```
 
+SwiftPM fetches [Sparkle](https://sparkle-project.org) (update checks), the one library
+FluidCraft includes. When OpenFOAM is installed, `build-app.sh` also builds the GPU pressure solver
+ready-made for it and puts it in the app; a release needs that, and Sparkle's signing key for the
+update feed (see [Scripts/make-appcast.sh](Scripts/make-appcast.sh)).
+
 Every push and pull request is built and tested on GitHub Actions ([CI](.github/workflows/ci.yml)).
 The runner has no OpenFOAM or Gmsh (and may have no Metal GPU), so the tests that need them run
 only on a Mac that has them.
@@ -110,8 +125,8 @@ Ansys Fluent.
 ## Licence and credits
 
 FluidCraft is by Perseus Sepahi and is released under the [GNU General Public License v3](LICENSE).
-It runs OpenFOAM, Gmsh and other programs that you install separately; see
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+It includes Sparkle (MIT licence) for updates, and runs OpenFOAM, Gmsh and other programs that you
+install separately; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 FluidCraft was called Curlew until November 2026. Cases saved as `.curlew` still open, and the
 old app's settings are carried over on first launch.

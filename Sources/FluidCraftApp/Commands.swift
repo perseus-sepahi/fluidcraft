@@ -15,6 +15,7 @@ extension Workspace {
       /file/read-case <path.fluidcraft>          open a case
       /file/write-case [path.fluidcraft]         save case & data
       /file/new-case                         clear the workspace
+      /edit/undo | /edit/redo                undo or redo the last setup, module or surface edit
       /file/export-web <path.html>           the 3D view as an interactive web page (one file, works offline)
       /file/export-report <path.pdf|.html>   report: setup, mesh, residuals, monitors, pictures, modes, noise
       /file/export-vtk <path.vtu>            write the solution for ParaView
@@ -51,7 +52,7 @@ extension Workspace {
       /live [speed|vorticity|pressure] [coarse|medium|fine] [zoom]   live GPU preview of the open case
       /openfoam/run | write | load | clean   run, write, load results of, or clean the OpenFOAM case
       /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields, endTime, deltaT, writeEvery, gpuPressure
-      /tools/build-gpu-solver                build the Metal GPU pressure solver for OpenFOAM
+      /tools/build-gpu-solver                install the Metal GPU pressure solver for OpenFOAM (ready-made, or built)
       /openfoam/paraview                     open the case in ParaView
       /mesh/cad <path> [gmsh|snappy] [internal] [axis=0|1|2] [unit=mm]   import and mesh CAD (STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF)
       /cad/sample <name>                     open a CAD sample on the CAD Analysis page (\(CADSample.allCases.map(\.rawValue).joined(separator: ", ")))
@@ -80,6 +81,10 @@ extension Workspace {
             saveCase(as: false)
         case "/file/new-case":
             newCase()
+        case "/edit/undo":
+            if let name = undoEdit() { log("Undid \(name.isEmpty ? "the last change" : name).") } else { log("Nothing to undo.", .warning) }
+        case "/edit/redo":
+            if let name = redoEdit() { log("Redid \(name.isEmpty ? "the last change" : name).") } else { log("Nothing to redo.", .warning) }
         case "/file/export-vtk":
             guard let s = solver, initialized, let p = arg(0) else { log("usage: /file/export-vtk <path.vtu> (after initialization)", .warning); return }
             do { try VTKExport.write(solver: s, to: URL(fileURLWithPath: (p as NSString).expandingTildeInPath)); log("Wrote \(p)") } catch { log("\(error)", .error) }
@@ -140,7 +145,7 @@ extension Workspace {
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     guard let env = try FoamDiscovery.discover().first?.resolve() else { throw SolverError("OpenFOAM is not installed.") }
-                    try MetalSolverPlugin.build(env) { m in DispatchQueue.main.async { self.log(m) } }
+                    try MetalSolverPlugin.install(env) { m in DispatchQueue.main.async { self.log(m) } }
                 } catch { DispatchQueue.main.async { self.log("\(error)", .error) } }
             }
         case "/module":

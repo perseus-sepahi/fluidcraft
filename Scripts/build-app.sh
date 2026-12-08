@@ -4,12 +4,32 @@
 #   Scripts/build-app.sh            -> dist/FluidCraft.app (ad-hoc signed, this Mac only)
 #   Scripts/build-app.sh install    -> also copies it to /Applications
 #   Scripts/build-app.sh release    -> Developer ID signed, hardened runtime, notarized and stapled;
-#                                      macOS/Direct/FluidCraft.dmg (needs the "notary" keychain profile)
+#                                      macOS/Direct/FluidCraft.dmg and macOS/Direct/appcast.xml (needs
+#                                      the "notary" keychain profile, OpenFOAM for the ready-made GPU
+#                                      solver, and Sparkle's signing key: see Scripts/make-appcast.sh)
+#
+# Settings a test of updates overrides: FLUIDCRAFT_VERSION, FLUIDCRAFT_BUILD, FLUIDCRAFT_BUNDLE_ID,
+# FLUIDCRAFT_FEED_URL, FLUIDCRAFT_SPARKLE_PUBLIC_KEY, FLUIDCRAFT_APP (where to build the app) and
+# FLUIDCRAFT_SIGN_ID (sign a non-release build with this identity instead of ad hoc).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/dist/FluidCraft.app"
+APP="${FLUIDCRAFT_APP:-$ROOT/dist/FluidCraft.app}"
+MODE="${1:-}"
 cd "$ROOT"
+
+VERSION="${FLUIDCRAFT_VERSION:-1.4}"
+BUILD="${FLUIDCRAFT_BUILD:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
+BUNDLE_ID="${FLUIDCRAFT_BUNDLE_ID:-com.williamsepahi.fluidcraft}"
+SIGN_ID="Developer ID Application: MOHAMMADREZA SEPAHI (ZY74XX7D42)"
+# Updates: the feed lists the latest release (its appcast.xml asset); the public key checks updates.
+FEED_URL="${FLUIDCRAFT_FEED_URL:-https://github.com/perseus-sepahi/fluidcraft/releases/latest/download/appcast.xml}"
+KEY_FILE="$ROOT/macOS/Direct/sparkle-public-key.txt"
+ED_KEY="${FLUIDCRAFT_SPARKLE_PUBLIC_KEY:-$( [ -f "$KEY_FILE" ] && tr -d '[:space:]' < "$KEY_FILE" || true )}"
+if [ "$MODE" = "release" ] && [ -z "$ED_KEY" ]; then
+    echo "error: a release needs Sparkle's public key in $KEY_FILE (see Scripts/make-appcast.sh)" >&2
+    exit 1
+fi
 
 # SwiftUI's macros (@State is one on the macOS 27 SDK) ship with Xcode, not with the Command Line
 # Tools, so build with Xcode's toolchain when the Command Line Tools are the active developer directory.
@@ -31,20 +51,44 @@ fi
 
 echo "==> Assembling $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Licenses" "$APP/Contents/Helpers" "$APP/Contents/Frameworks"
 cp "$BIN/FluidCraft" "$APP/Contents/MacOS/FluidCraft"
 cp "$BIN/fluidcraft-cli" "$APP/Contents/Helpers/fluidcraft"
 cp "$ROOT/Assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Assets/Credits.rtf" "$APP/Contents/Resources/Credits.rtf"   # shown in the About box
 ditto "$ROOT/Docs/Guide" "$APP/Contents/Resources/Guide"
-# the GPU pressure solver's source, compiled on the user's Mac for their OpenFOAM (no build products)
+# the GPU pressure solver's source, compiled on the user's Mac for OpenFOAM versions without a ready-made copy
 mkdir -p "$APP/Contents/Resources/metalSolvers/Make" "$APP/Contents/Resources/metalSolvers/bridge"
 cp "$ROOT"/OpenFOAM/metalSolvers/{build.sh,metalAMGPCG.C,metalAMGPCG.H} "$APP/Contents/Resources/metalSolvers/"
 cp "$ROOT"/OpenFOAM/metalSolvers/Make/{files,options} "$APP/Contents/Resources/metalSolvers/Make/"
 cp "$ROOT"/OpenFOAM/metalSolvers/bridge/FCMetal.{h,mm} "$APP/Contents/Resources/metalSolvers/bridge/"
-VERSION="1.3"
-SIGN_ID="Developer ID Application: MOHAMMADREZA SEPAHI (ZY74XX7D42)"
-BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+
+echo "==> Embedding Sparkle (update checks)"
+ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+# Sparkle's XPC services are for sandboxed apps; FluidCraft is not sandboxed
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/FluidCraft"
+cp "$ROOT/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle.txt"
+
+echo "==> GPU pressure solver, ready-made for the OpenFOAM on this Mac"
+if "$BIN/fluidcraft-cli" foam gpu-plugin --output "$APP/Contents/Frameworks"; then
+    :
+elif [ "$MODE" = "release" ]; then
+    echo "error: a release includes the GPU solver ready-made, which needs OpenFOAM on this Mac" >&2
+    exit 1
+else
+    echo "    (no OpenFOAM here: FluidCraft builds the GPU solver on users' Macs instead)"
+fi
+
+UPDATE_KEYS=""
+if [ -n "$ED_KEY" ]; then
+    UPDATE_KEYS="    <key>SUFeedURL</key><string>$FEED_URL</string>
+    <key>SUPublicEDKey</key><string>$ED_KEY</string>"
+    case "$FEED_URL" in http://*)   # a test feed on this Mac
+        UPDATE_KEYS="$UPDATE_KEYS
+    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>" ;;
+    esac
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,7 +97,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>FluidCraft</string>
     <key>CFBundleDisplayName</key><string>FluidCraft</string>
-    <key>CFBundleIdentifier</key><string>com.williamsepahi.fluidcraft</string>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleVersion</key><string>$BUILD</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleExecutable</key><string>FluidCraft</string>
@@ -63,6 +107,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 Perseus Sepahi. Free software under the GNU GPL, version 3.</string>
+$UPDATE_KEYS
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
@@ -91,11 +136,25 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-if [ "${1:-}" = "release" ]; then
+# Nested code first (Sparkle's helpers, then the framework, the GPU solver, the command-line tool),
+# the app last. Release: Developer ID, hardened runtime, secure timestamp (notarization needs all three).
+sign_all() {
+    local fw="$APP/Contents/Frameworks/Sparkle.framework"
+    "$@" "$fw/Versions/B/Autoupdate"
+    "$@" "$fw/Versions/B/Updater.app"
+    "$@" "$fw"
+    for lib in "$APP"/Contents/Frameworks/libmetalSolvers-*.dylib; do
+        [ -e "$lib" ] && "$@" "$lib"
+    done
+    "$@" "$APP/Contents/Helpers/fluidcraft"
+    "$@" "$APP"
+}
+
+if [ "$MODE" = "release" ]; then
     echo "==> Signing with $SIGN_ID (hardened runtime)"
-    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP/Contents/Helpers/fluidcraft"
-    codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP"
+    sign_all codesign --force --options runtime --timestamp --sign "$SIGN_ID"
     codesign --verify --strict --deep --verbose=1 "$APP"
 
     OUT="$ROOT/macOS/Direct"
@@ -121,16 +180,23 @@ if [ "${1:-}" = "release" ]; then
     xcrun stapler staple "$OUT/FluidCraft.dmg"
     spctl --assess --type open --context context:primary-signature --verbose "$OUT/FluidCraft.dmg"
     spctl --assess --type execute --verbose "$APP"
-    echo "==> Release: $OUT/FluidCraft.dmg ($(du -h "$OUT/FluidCraft.dmg" | cut -f1))"
+
+    echo "==> Update feed"
+    "$ROOT/Scripts/make-appcast.sh" "$OUT/FluidCraft.dmg" "$VERSION" "$BUILD"
+    echo "==> Release: $OUT/FluidCraft.dmg ($(du -h "$OUT/FluidCraft.dmg" | cut -f1)) and $OUT/appcast.xml"
     exit 0
 fi
 
-echo "==> Signing (ad-hoc)"
-codesign --force --sign - "$APP/Contents/Helpers/fluidcraft"
-codesign --force --sign - "$APP"
-codesign --verify --verbose=1 "$APP"
+if [ -n "${FLUIDCRAFT_SIGN_ID:-}" ]; then
+    echo "==> Signing with $FLUIDCRAFT_SIGN_ID (hardened runtime, not notarized)"
+    sign_all codesign --force --options runtime --timestamp=none --sign "$FLUIDCRAFT_SIGN_ID"
+else
+    echo "==> Signing (ad-hoc)"
+    sign_all codesign --force --sign -
+fi
+codesign --verify --strict --deep --verbose=1 "$APP"
 
-if [ "${1:-}" = "install" ]; then
+if [ "$MODE" = "install" ]; then
     echo "==> Installing to /Applications"
     rm -rf /Applications/FluidCraft.app
     ditto "$APP" /Applications/FluidCraft.app

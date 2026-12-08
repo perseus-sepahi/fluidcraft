@@ -62,6 +62,7 @@ extension Workspace {
         activeModule = .customCase
         selection = .meshGeneration
         markSaved()
+        startNewHistory()
         log("New case.", .command)
     }
 

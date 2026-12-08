@@ -11,3 +11,6 @@ macOS/Direct/*.zip
 OpenFOAM/metalSolvers/Make/darwin*
 OpenFOAM/metalSolvers/Make/fcmetal-*
 OpenFOAM/metalSolvers/lnInclude
+
+# Sparkle update feed (written by Scripts/make-appcast.sh, uploaded to the GitHub release)
+macOS/Direct/appcast.xml

@@ -1,8 +1,23 @@
 # Third-party notices
 
 FluidCraft is distributed under the GNU General Public License, version 3 (see `LICENSE`).
-It is written in Swift against Apple's system frameworks and includes no third-party source code
-or libraries.
+It is written in Swift against Apple's system frameworks. It includes one third-party library,
+Sparkle, for update checks.
+
+## Library FluidCraft includes
+
+| Library | Used for | Licence | Source |
+|---|---|---|---|
+| Sparkle 2 | checking for, verifying and installing FluidCraft updates | MIT; its bsdiff, sais-lite, Ed25519 and signature-verifier parts under BSD, MIT and zlib-style terms | https://sparkle-project.org, https://github.com/sparkle-project/Sparkle |
+
+Sparkle's full licence text, with those of its parts, is in the app at
+`FluidCraft.app/Contents/Resources/Licenses/Sparkle.txt` (copied from the Sparkle release by
+`Scripts/build-app.sh`).
+
+The GPU pressure solver FluidCraft installs into OpenFOAM (`libmetalSolvers`) is FluidCraft's own
+code (`OpenFOAM/metalSolvers`, also in the app), built against OpenFOAM's headers. The app carries
+a ready-made copy for the OpenFOAM version it was released with; like FluidCraft and OpenFOAM, it
+is under the GNU GPL v3, and its source is in the app next to it.
 
 ## Programs FluidCraft runs but does not include
 

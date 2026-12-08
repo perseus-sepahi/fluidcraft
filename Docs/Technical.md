@@ -324,9 +324,16 @@ solver, `metalAMGPCG` in `libmetalSolvers`, selected in `fvSolution` and loaded 
   multigrid hierarchy) and compares a fingerprint of each rank's addressing on every solve; when
   any rank's mesh has changed, every rank rebuilds it together. Runs with adaptive mesh refinement
   use GAMG, because each refinement would rebuild the plan on one CPU core.
-- **Build.** FluidCraft compiles it from the source in the app with the installation's `wmake`
-  and Apple's command line developer tools, into `FOAM_USER_LIBBIN`, on first use or from
-  Settings › Tools. A case that uses it only runs where the plug-in is installed.
+- **Install.** The app carries the plug-in ready-made for the OpenFOAM it was released with
+  (`Contents/Frameworks/libmetalSolvers-v2606-darwin64ClangDPInt32Opt.dylib`, named for
+  `WM_PROJECT_VERSION` and `WM_OPTIONS`, built for macOS 15 by `Scripts/build-app.sh` through
+  `fluidcraft foam gpu-plugin`). For a matching installation FluidCraft copies it into
+  `FOAM_USER_LIBBIN` as a new file (so it carries no quarantine flag from a downloaded app) and
+  checks it with OpenFOAM's `foamHasLibrary` before a run relies on it; a copy that does not load
+  is removed. Other installations compile it from the source in the app with their `wmake` and
+  Apple's command line developer tools. Either happens on first use or from Settings › Tools, and a
+  stamp file records the plug-in version so a newer FluidCraft replaces older copies. A case that
+  uses it only runs where the plug-in is installed.
 - **Floating-point traps.** OpenFOAM traps floating-point exceptions (`FOAM_SIGFPE`) and Apple's
   GPU driver does arithmetic that would trip them (on Apple silicon a trap arrives as SIGILL), so
   traps are off inside every call into Metal and OpenFOAM's settings are restored afterwards.
@@ -436,14 +443,58 @@ Without OpenFOAM, FluidCraft can still set up cases, import and inspect meshes (
 ```bash
 Scripts/build-app.sh            # → dist/FluidCraft.app (release, ad-hoc signed)
 Scripts/build-app.sh install    # also copies it to /Applications
+Scripts/build-app.sh release    # Developer ID, notarized: macOS/Direct/FluidCraft.dmg and appcast.xml
 swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM are skipped without an installation
 ```
 
-The app icon is drawn by `Scripts/make-icon.swift` (`Assets/AppIcon.icns`). The bundle is ad-hoc signed for this Mac; distributing it to others needs a Developer ID signature and notarization.
+The app icon is drawn by `Scripts/make-icon.swift` (`Assets/AppIcon.icns`). The bundle is ad-hoc signed for this Mac; distributing it to others needs a Developer ID signature and notarization. `build-app.sh` embeds Sparkle (without its XPC services, which only sandboxed apps use) and, when OpenFOAM is installed, the ready-made GPU pressure solver; it signs the nested code first and the app last.
+
+### Updates
+
+FluidCraft checks for updates with [Sparkle 2](https://sparkle-project.org), which SwiftPM fetches
+(MIT licence; its licence text goes into `Contents/Resources/Licenses`).
+
+- **Feed.** `SUFeedURL` is `https://github.com/perseus-sepahi/fluidcraft/releases/latest/download/appcast.xml`:
+  every release uploads its own `appcast.xml` next to `FluidCraft.dmg`, and GitHub's *latest*
+  link always points at the newest one. The feed has one item (version, build, minimum macOS,
+  release notes as HTML from `macOS/Direct/release-notes.md` without the install steps, and the
+  disk image's size and EdDSA signature), written by `Scripts/make-appcast.sh`.
+- **Keys.** Sparkle's `generate_keys --account fluidcraft` (in `.build/artifacts/sparkle/Sparkle/bin`)
+  keeps the private Ed25519 key in the login keychain; its public key is in `macOS/Direct/sparkle-public-key.txt`
+  and goes into `SUPublicEDKey`. Sparkle installs an update only when the disk image carries a
+  valid signature from that key and the app inside passes its code-signature check. Keep an
+  exported copy of the private key (`generate_keys --account fluidcraft -x <file>`) somewhere safe:
+  it signs every later update.
+- **Asking.** Sparkle asks on the second launch whether to check automatically (once a day by
+  default); Settings › General and FluidCraft › Check for Updates… cover the rest. No system
+  profile is sent. Builds without a feed or key, and runs driven by `FLUIDCRAFT_SCRIPT`, have no
+  updater.
+- **Testing an update.** `build-app.sh` takes `FLUIDCRAFT_VERSION`, `FLUIDCRAFT_BUILD`,
+  `FLUIDCRAFT_BUNDLE_ID`, `FLUIDCRAFT_FEED_URL` (an `http://127.0.0.1` feed also allows local
+  networking), `FLUIDCRAFT_SPARKLE_PUBLIC_KEY`, `FLUIDCRAFT_APP` and `FLUIDCRAFT_SIGN_ID`;
+  `make-appcast.sh` takes `SPARKLE_KEY_FILE` and `APPCAST_OUT`. Two builds with a test bundle ID,
+  a throwaway key and a feed served from this Mac update one to the other end to end.
+
+### Homebrew
+
+`macOS/Homebrew/fluidcraft.rb` is the cask published as `Casks/fluidcraft.rb` in
+[perseus-sepahi/homebrew-tap](https://github.com/perseus-sepahi/homebrew-tap), so
+`brew install --cask perseus-sepahi/tap/fluidcraft` installs the app and links its command-line
+tool as `fluidcraft`. It declares `auto_updates` (Sparkle updates the app) and zaps only
+preferences and caches, never `~/FluidCraft`. `Scripts/update-cask.sh <version> <dmg>` sets the
+version and checksum for a release.
+
+### Releasing
+
+1. Set `VERSION` in `Scripts/build-app.sh` and write `macOS/Direct/release-notes.md`.
+2. `Scripts/build-app.sh release`: signed, notarized and stapled disk image, then `appcast.xml`.
+3. `git tag vX.Y`, push, and `gh release create vX.Y macOS/Direct/FluidCraft.dmg macOS/Direct/appcast.xml --notes-file macOS/Direct/release-notes.md`.
+4. `Scripts/update-cask.sh X.Y macOS/Direct/FluidCraft.dmg`, commit, and copy the cask to the tap repository.
+5. Record the release in `LAUNCH.md`.
 
 ## Command line
 
-The CLI ships inside the bundle at `FluidCraft.app/Contents/Helpers/fluidcraft` (and as `.build/release/fluidcraft-cli`).
+The CLI ships inside the bundle at `FluidCraft.app/Contents/Helpers/fluidcraft` (and as `.build/release/fluidcraft-cli`); the Homebrew cask links it as `fluidcraft`.
 
 ```bash
 fluidcraft-cli tutorial flat-plate --cores 4 --vtu plate.vtu                    # mesh (blockMesh), solve (OpenFOAM), export
@@ -460,6 +511,7 @@ fluidcraft-cli run Examples/schafer-turek-3d/case.json --mesh channel.msh --bl-f
 fluidcraft-cli export result.fluidcraft --foam ./foamCase
 fluidcraft-cli mesh-cad part.stl --unit mm --internal --bl-first 1e-4 --bl-layers 8        # STL/OBJ/PLY/OFF/3MF through Gmsh
 fluidcraft-cli foam detect                                                             # OpenFOAM installations
+fluidcraft-cli foam gpu-plugin --output dir                                            # the GPU solver ready-made for each installation
 fluidcraft-cli foam mesh body.step --unit mm --levels 3,5 --layers 5 --cores 8 --save body.fluidcraft   # snappyHexMesh
 fluidcraft-cli run body.fluidcraft --turbulence kOmegaSST --cores 8 --iterations 1000 --save result.fluidcraft
 fluidcraft-cli samples                                                                 # build the CAD samples as STEP in ~/FluidCraft/samples
@@ -527,8 +579,9 @@ Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log 
                        surface check
 Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
 OpenFOAM/metalSolvers      GPU pressure solver for OpenFOAM (metalAMGPCG): OpenFOAM C++ solver + Objective-C++ Metal bridge,
-                       built on the user's Mac with wmake (build.sh)
-Sources/FluidCraftApp      SwiftUI app and Metal renderer
+                       built with wmake (build.sh): ready-made into the app, or on the user's Mac
+Sources/FluidCraftApp      SwiftUI app and Metal renderer; undo and redo (WorkspaceUndo, over EditHistory in
+                       FluidCraftSolver), update checks (Updates, Sparkle)
 Sources/FluidCraftCLI      batch interface
 Tests/FluidCraftTests      unit, round-trip and OpenFOAM integration tests
 ```

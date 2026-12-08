@@ -408,6 +408,9 @@ func foamCommand() throws {
              --installation path --continue --write-only --save out.fluidcraft --vtu out.vtu
         foam mesh <file.step|stl|obj|ply|off|3mf> [--internal] [--axis 0|1|2] [--unit mm]
              [--cell h] [--levels 3,4] [--layers n] [--cores n] [--dir d] [--save out.fluidcraft]
+        foam gpu-plugin --output dir [--installation path]
+             build the Metal GPU pressure solver ready-made, as libmetalSolvers-<version>-<options>.dylib
+             (every OpenFOAM installation found, or the one given); Scripts/build-app.sh puts it in the app
         """)
     }
     switch args[1] {
@@ -450,6 +453,28 @@ func foamCommand() throws {
             setup.adopt(mesh: r.mesh)
             try CasePackage.write(to: URL(fileURLWithPath: save), mesh: r.mesh, setup: setup, solver: nil); print("Wrote \(save)")
         }
+    case "gpu-plugin":
+        let out = option("--output", "")
+        guard !out.isEmpty else { fail("foam gpu-plugin --output <dir> [--installation path]") }
+        let given = option("--installation", "")
+        var targets: [FoamInstallation] = []
+        if given.isEmpty {
+            targets = FoamDiscovery.discover().filter(\.isESI)
+        } else {
+            var setup = CaseSetup(); setup.openfoam.installation = given
+            targets = [try FoamLocations.installation(for: setup)]
+        }
+        guard !targets.isEmpty else { fail("No OpenFOAM installation found.") }
+        var built = 0
+        for inst in targets {
+            do {
+                let env = try inst.resolve()
+                let lib = try MetalSolverPlugin.buildReadyMade(env, into: URL(fileURLWithPath: out)) { print($0) }
+                print("Wrote \(lib.path) (\(inst.name))")
+                built += 1
+            } catch { print("warning: \(inst.name): \(error)") }
+        }
+        if built == 0 { fail("No GPU solver was built.") }
     default:
         fail("unknown foam subcommand \(args[1])")
     }

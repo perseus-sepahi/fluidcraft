@@ -67,6 +67,9 @@
 </table>
 <p>Open <strong>FluidCraft › Settings › Tools</strong>. It shows which of these are installed, with their versions, and installs a missing one with Homebrew when you click <em>Install…</em>. The status in the top-right corner of the window (a green or orange dot next to “OpenFOAM”) opens the same page.</p>
 <div class="note">FluidCraft needs macOS 15 or later. The OpenFOAM app for macOS runs on Apple silicon (M1 or later).</div>
+<h3>Installing and updating</h3>
+<p>Download <code>FluidCraft.dmg</code> from the website and drag FluidCraft to Applications, or install it with Homebrew: <code>brew install --cask perseus-sepahi/tap/fluidcraft</code> (this also puts the command-line tool, <code>fluidcraft</code>, on your path).</p>
+<p><strong>FluidCraft › Check for Updates…</strong> looks for a new version. The second time you open FluidCraft it asks whether to check automatically, about once a day; you can change that in Settings › General. A check downloads the list of FluidCraft releases from GitHub and sends nothing about your Mac or your cases, and an update is verified with FluidCraft's signing key before it is installed.</p>
 
 <h3>Your first case in two minutes</h3>
 <ol>
@@ -94,6 +97,7 @@
   <li><strong>Results.</strong> Surfaces, mesh display, contours, vectors, pathlines, XY plots and reports.</li>
 </ol>
 <p>Everything a module or tutorial sets up stays editable on these pages.</p>
+<p><strong>Undo and Redo.</strong> Edit › Undo (<kbd>⌘Z</kbd>) and Redo (<kbd>⇧⌘Z</kbd>) step back and forward through your changes to the setup pages, the module pages and the Results › Surfaces list; the menu names what each step changed, for example <em>Undo Boundary Conditions</em>. Dragging a slider or editing a value is one step. While you type in a field, <kbd>⌘Z</kbd> undoes the typing, as anywhere on the Mac. Meshes and results are not undone, and opening another case or loading a mesh starts a new history.</p>
 
 <h2 id="modules">Modules</h2>
 <table>
@@ -125,7 +129,7 @@
 <h2 id="running">Running OpenFOAM</h2>
 <p><em>Run Calculation</em> (or <kbd>⌘R</kbd>) writes the case into <code>~/FluidCraft/&lt;case title&gt;</code> and runs it. FluidCraft picks the OpenFOAM application from your setup (simpleFoam, pimpleFoam, buoyant and compressible solvers, chtMultiRegionFoam for conjugate heat transfer, rhoCentralFoam for supersonic flow); the <em>OpenFOAM</em> page lets you override it and set the number of cores.</p>
 <p>The case folder is a normal OpenFOAM case with an <code>Allrun</code> script, so you can also run it in a terminal or on another computer. Solve › Load OpenFOAM Results reads results back.</p>
-<p><strong>Pressure on the GPU.</strong> FluidCraft can have OpenFOAM solve pressure on your Mac's GPU with its Metal plug-in (OpenFOAM page › Linear Solvers › <em>Pressure on the GPU</em>). It is built once per OpenFOAM installation, automatically on first use or from Settings › Tools, and needs Apple's command line developer tools (<code>xcode-select --install</code>). It makes transient runs about 1.5× faster per time step on an M5 Max with 6 cores, 2.2× on one core, and 1.36× on an M3 Pro with 6 cores; steady runs are no faster on several cores, so <em>Automatic</em> uses it for transient runs only. Results are the same as with OpenFOAM's own solver to within the solver tolerance. A case written this way needs the plug-in wherever it runs.</p>
+<p><strong>Pressure on the GPU.</strong> FluidCraft can have OpenFOAM solve pressure on your Mac's GPU with its Metal plug-in (OpenFOAM page › Linear Solvers › <em>Pressure on the GPU</em>). FluidCraft comes with it ready-made for OpenFOAM v2606 and installs it into OpenFOAM on first use (or from Settings › Tools), checking that OpenFOAM loads it. For other OpenFOAM versions it builds it once per installation, which needs Apple's command line developer tools (<code>xcode-select --install</code>). It makes transient runs about 1.5× faster per time step on an M5 Max with 6 cores, 2.2× on one core, and 1.36× on an M3 Pro with 6 cores; steady runs are no faster on several cores, so <em>Automatic</em> uses it for transient runs only. Results are the same as with OpenFOAM's own solver to within the solver tolerance. A case written this way needs the plug-in wherever it runs.</p>
 <div class="note"><strong>Custom OpenFOAM content.</strong> A case can carry extra stages, function objects or dictionary text. OpenFOAM features such as <code>#codeStream</code> can run programs, so when you open a case from someone else that contains such content, FluidCraft lists it and asks you to approve it before anything runs.</div>
 
 <h2 id="live">Live preview (GPU)</h2>
@@ -196,6 +200,7 @@ cp.report("max speed", speed.max(), "m/s")</code></pre>
 <p>The app bundle contains a command-line tool for batch runs and validation:</p>
 <pre><code>/Applications/FluidCraft.app/Contents/Helpers/fluidcraft tutorial cavity
 /Applications/FluidCraft.app/Contents/Helpers/fluidcraft validate all --cores 4</code></pre>
+<p>Installed with Homebrew, it is simply <code>fluidcraft</code>.</p>
 
 <h2 id="trouble">Troubleshooting</h2>
 <h3>“OpenFOAM is not installed”</h3>
@@ -211,7 +216,7 @@ cp.report("max speed", speed.max(), "m/s")</code></pre>
 
 <h2 id="about">About</h2>
 <p>FluidCraft is free and open-source software by Perseus Sepahi.</p>
-<p>OpenFOAM, Gmsh, ParaView and PyTorch are separate programs with their own licences; FluidCraft runs them but does not include them. OPENFOAM® is a registered trade mark of OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com. FluidCraft is not approved or endorsed by OpenCFD Limited.</p>
+<p>OpenFOAM, Gmsh, ParaView and PyTorch are separate programs with their own licences; FluidCraft runs them but does not include them. FluidCraft includes Sparkle, for updates, under the MIT licence. OPENFOAM® is a registered trade mark of OpenCFD Limited, producer and distributor of the OpenFOAM software via www.openfoam.com. FluidCraft is not approved or endorsed by OpenCFD Limited.</p>
 <p><a href="https://perseus-sepahi.github.io/software/fluidcraft/">Website</a> · <a href="https://github.com/perseus-sepahi/fluidcraft">Source code</a> · <a href="https://github.com/perseus-sepahi/fluidcraft/issues">Issues</a></p>
 </main>
 </div>

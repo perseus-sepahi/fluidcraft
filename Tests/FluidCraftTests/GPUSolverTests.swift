@@ -42,6 +42,48 @@ import Foundation
         #expect(lib.lastPathComponent == "libmetalSolvers.dylib")
     }
 
+    /// The ready-made copy, as Scripts/build-app.sh puts it in the app, installs without compiling,
+    /// loads in OpenFOAM and solves.
+    @Test(.enabled(if: hasOpenFOAM && env != nil)) func readyMadeCopyInstalls() throws {
+        let env = try #require(Self.env)
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("fc-readymade-\(UUID().uuidString.prefix(6))")
+        let saved = MetalSolverPlugin.readyMadeDirectory
+        defer { try? fm.removeItem(at: dir); MetalSolverPlugin.readyMadeDirectory = saved }
+        let lib = try MetalSolverPlugin.buildReadyMade(env, into: dir) { _ in }
+        #expect(lib.lastPathComponent.hasPrefix("libmetalSolvers-v") && lib.lastPathComponent.hasSuffix(".dylib"))
+        MetalSolverPlugin.readyMadeDirectory = dir
+        #expect(MetalSolverPlugin.hasReadyMade(env))
+        // forget the installed copy, then install the ready-made one
+        let user = try #require(MetalSolverPlugin.userLibDir(env))
+        try? fm.removeItem(at: MetalSolverPlugin.stamp(user))
+        #expect(MetalSolverPlugin.status(env) == .needsBuild)
+        var messages: [String] = []
+        try MetalSolverPlugin.install(env) { messages.append($0) }
+        #expect(messages.contains { $0.contains("ready-made") }, "\(messages)")
+        guard case .ready(let installed) = MetalSolverPlugin.status(env) else { Issue.record("not ready"); return }
+        #expect(try Data(contentsOf: installed) == Data(contentsOf: lib))
+        let (_, log) = try cavity(.always)
+        #expect(log.contains("metalAMGPCG:  Solving for p"), "the installed ready-made copy solves p")
+    }
+
+    /// A ready-made copy that OpenFOAM cannot load is not left installed.
+    @Test(.enabled(if: hasOpenFOAM && env != nil)) func brokenReadyMadeCopyIsRemoved() throws {
+        let env = try #require(Self.env)
+        let fm = FileManager.default
+        let key = try #require(MetalSolverPlugin.info(env)?.key)
+        let dir = fm.temporaryDirectory.appendingPathComponent("fc-readymade-bad-\(UUID().uuidString.prefix(6))")
+        let saved = MetalSolverPlugin.readyMadeDirectory
+        defer { try? fm.removeItem(at: dir); MetalSolverPlugin.readyMadeDirectory = saved; _ = try? ensureBuilt() }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("not a library".utf8).write(to: dir.appendingPathComponent(MetalSolverPlugin.readyMadeName(key)))
+        MetalSolverPlugin.readyMadeDirectory = dir
+        #expect(throws: SolverError.self) { try MetalSolverPlugin.installReadyMade(env) { _ in } }
+        let user = try #require(MetalSolverPlugin.userLibDir(env))
+        #expect(!fm.fileExists(atPath: user.appendingPathComponent("libmetalSolvers.dylib").path))
+        #expect(MetalSolverPlugin.status(env) == .needsBuild)
+    }
+
     @Test(.enabled(if: hasOpenFOAM && env != nil)) func sameAnswerAsGAMG() throws {
         _ = try ensureBuilt()
         let (cpu, cpuLog) = try cavity(.never)

@@ -1,9 +1,13 @@
 #!/bin/bash
 # Build the FluidCraft Metal solver plug-in (libmetalSolvers) for the OpenFOAM whose environment
-# is active in this shell (source <OpenFOAM>/etc/bashrc first). Installs into $FOAM_USER_LIBBIN.
+# is active in this shell (source <OpenFOAM>/etc/bashrc first). Installs into $FOAM_USER_LIBBIN,
+# or into $FCMETAL_LIBBIN when that is set (the ready-made copy Scripts/build-app.sh puts in the app).
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${WM_PROJECT_DIR:?source the OpenFOAM etc/bashrc first}"
+if [ -n "${FCMETAL_LIBBIN:-}" ]; then export FOAM_USER_LIBBIN="$FCMETAL_LIBBIN"; fi
+# the oldest macOS FluidCraft runs on, so a copy built on a newer Mac loads on every Mac it supports
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 export FCMETAL_DIR="$PWD/Make/fcmetal-$WM_OPTIONS"
 mkdir -p "$FCMETAL_DIR" "$FOAM_USER_LIBBIN"
 echo "Metal bridge"

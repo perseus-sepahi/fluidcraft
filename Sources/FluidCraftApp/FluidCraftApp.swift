@@ -8,6 +8,7 @@ import FluidCraftFoam
 @main
 struct FluidCraftApp: App {
     @State private var ws = Workspace()
+    @State private var updates = Updates()
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
@@ -19,6 +20,11 @@ struct FluidCraftApp: App {
         .defaultSize(width: 1560, height: 980)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                if updates.isAvailable {
+                    Button("Check for Updates…") { updates.checkForUpdates() }.disabled(!updates.canCheck)
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Case") { ws.newCase() }.keyboardShortcut("n")
                 Button("Open Case…") { ws.openCase() }.keyboardShortcut("o")
@@ -41,6 +47,13 @@ struct FluidCraftApp: App {
                     }
                 }
                 .disabled(ws.isMeshing || ws.isRunning || !GmshDriver.isAvailable)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                // setup, module and surface edits (WorkspaceUndo); typing undo while text is edited
+                Button(ws.undoMenu.undoTitle) { ws.undoFromMenu() }
+                    .keyboardShortcut("z").disabled(!ws.undoMenu.canUndo)
+                Button(ws.undoMenu.redoTitle) { ws.redoFromMenu() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!ws.undoMenu.canRedo)
             }
             CommandGroup(replacing: .saveItem) {
                 // replacing .saveItem removes the standard Close; closing the case's window asks
@@ -76,7 +89,7 @@ struct FluidCraftApp: App {
             HelpCommands(ws: ws)
         }
         Settings {
-            SettingsView()
+            SettingsView(updates: updates)
         }
         Window("FluidCraft Guide", id: "guide") {
             GuideView()
@@ -103,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct SettingsView: View {
+    let updates: Updates
     @AppStorage("fluidcraft.settingsTab") private var tab = "general"
     @AppStorage("fluidcraft.cadConverter") private var converter = ""
     var body: some View {
@@ -122,6 +136,7 @@ struct SettingsView: View {
                 Text("SolidWorks, CATIA, Parasolid, Creo/NX, Inventor, Solid Edge, Rhino, ACIS, JT and IFC files are converted to STEP by this program, run directly without a shell ({input} and {output} are replaced by the file paths; quote words that contain spaces). It is stored in FluidCraft's preferences, never in case files. Leave empty to import STEP/IGES exported from those systems instead.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            UpdateSettingsSection(updates: updates)
             LabeledContent("Metal GPU (graphics)", value: MTLCreateSystemDefaultDevice()?.name ?? "none")
             Text("OpenFOAM, Gmsh, ParaView and Python are found, checked and installed in the Tools tab.")
                 .font(.caption).foregroundStyle(.secondary)
