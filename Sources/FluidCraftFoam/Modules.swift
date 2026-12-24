@@ -32,7 +32,7 @@ public enum ModuleCategory: String, CaseIterable, Codable, Sendable, Identifiabl
 public enum AppModule: String, CaseIterable, Codable, Sendable, Identifiable {
     case windFarm, windTurbineRotor
     case airCooledHeatSink, liquidColdPlate
-    case cadAnalysis, tutorials, customCase
+    case cadAnalysis, tutorials, customCase, solver
     case preProcessing, postProcessing
     case pinn, aiAssistant
 
@@ -48,7 +48,7 @@ public enum AppModule: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .windFarm, .windTurbineRotor: return .windEnergy
         case .airCooledHeatSink, .liquidColdPlate: return .electronicsCooling
-        case .cadAnalysis, .tutorials, .customCase: return .generalCFD
+        case .cadAnalysis, .tutorials, .customCase, .solver: return .generalCFD
         case .preProcessing, .postProcessing: return .processing
         case .pinn, .aiAssistant: return .machineLearning
         }
@@ -62,6 +62,7 @@ public enum AppModule: String, CaseIterable, Codable, Sendable, Identifiable {
         case .cadAnalysis: return "CAD Import & Analysis"
         case .tutorials: return "Tutorials & Validation"
         case .customCase: return "Custom Case"
+        case .solver: return "Solver: OpenFOAM or GPU"
         case .preProcessing: return "Pre-Processing (OpenFOAM utilities)"
         case .postProcessing: return "Post-Processing (OpenFOAM utilities)"
         case .pinn: return "Physics-Informed Neural Network"
@@ -77,6 +78,7 @@ public enum AppModule: String, CaseIterable, Codable, Sendable, Identifiable {
         case .cadAnalysis: return "cube.transparent"
         case .tutorials: return "book"
         case .customCase: return "slider.horizontal.3"
+        case .solver: return "bolt.horizontal"
         case .preProcessing: return "square.and.arrow.down.on.square"
         case .postProcessing: return "chart.xyaxis.line"
         case .pinn: return "point.3.connected.trianglepath.dotted"
@@ -92,6 +94,7 @@ public enum AppModule: String, CaseIterable, Codable, Sendable, Identifiable {
         case .cadAnalysis: return "Import your CAD model (STEP, IGES, STL, …) or a sample, choose external aerodynamics, internal flow or a conjugate heat sink, and get a meshed, ready-to-run OpenFOAM case."
         case .tutorials: return "Ready-to-run textbook cases and the validation benchmarks."
         case .customCase: return "Build a case step by step: mesh generation or import, then the Setup and Solution pages."
+        case .solver: return "Choose what Calculate solves the case with: OpenFOAM, as always, or FluidCraft's own solver on this Mac's GPU (a preview, for steady incompressible flow, laminar or with k-ω SST)."
         case .preProcessing: return "OpenFOAM utilities run before the solver: map a solution from another case (mapFields), set initial fields in regions (setFields), a near-wall initial profile (applyBoundaryLayer), extra mesh checks."
         case .postProcessing: return "OpenFOAM post-processing on the solution: derived fields (vorticity, Q, λ₂, y⁺, wall shear, Courant…), line samples into the XY plot, iso-surfaces, streamlines, VTK and EnSight export."
         case .pinn: return "Train a neural network on the case's equations and boundary conditions (PyTorch), optionally with the OpenFOAM solution as data, and view its prediction like any solution."
@@ -110,9 +113,10 @@ public struct ModuleParameters: Codable, Sendable, Equatable {
     public var airCooling = AirCooledHeatSinkModule()
     public var liquidCooling = LiquidColdPlateModule()
     public var pinn = PINNSettings()
+    public var solver = SolverSettings()
     public init() {}
 
-    private enum K: String, CodingKey { case windFarm, rotor, airCooling, liquidCooling, pinn }
+    private enum K: String, CodingKey { case windFarm, rotor, airCooling, liquidCooling, pinn, solver }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         windFarm = (try? c.decodeIfPresent(WindFarmModule.self, forKey: .windFarm)) ?? WindFarmModule()
@@ -120,6 +124,7 @@ public struct ModuleParameters: Codable, Sendable, Equatable {
         airCooling = (try? c.decodeIfPresent(AirCooledHeatSinkModule.self, forKey: .airCooling)) ?? AirCooledHeatSinkModule()
         liquidCooling = (try? c.decodeIfPresent(LiquidColdPlateModule.self, forKey: .liquidCooling)) ?? LiquidColdPlateModule()
         pinn = (try? c.decodeIfPresent(PINNSettings.self, forKey: .pinn)) ?? PINNSettings()
+        solver = (try? c.decodeIfPresent(SolverSettings.self, forKey: .solver)) ?? SolverSettings()
     }
 
     /// Build the case of a case-building module.

@@ -264,15 +264,11 @@ struct RunCalculationPage: View {
     @Bindable var ws: Workspace
     var body: some View {
         Form {
-            Section("OpenFOAM") {
-                let app = FoamCaseWriter.resolvedApplication(ws.setup)
-                LabeledContent("Application", value: "\(app.rawValue) on \(ws.setup.openfoam.cores) core\(ws.setup.openfoam.cores == 1 ? "" : "s")")
-                Text("Case: \(ws.foamCaseDirectory.path)").font(.caption).foregroundStyle(.secondary)
-                if ws.foamInstallations.isEmpty {
-                    Label("No OpenFOAM installation found yet (OpenFOAM page › Installation). Install it from FluidCraft › Settings › Tools to calculate.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange).font(.caption)
+            Section("Solver") {
+                SolverChoiceRows(ws: ws)
+                if ws.moduleParams.solver.engine == .gpu {
+                    Button("GPU solver settings…") { ws.selectModule(.solver) }.buttonStyle(.link)
                 }
-                Button("OpenFOAM settings…") { ws.selection = .openfoam }.buttonStyle(.link)
             }
             if ws.setup.general.time == .steady {
                 Section("Steady") {

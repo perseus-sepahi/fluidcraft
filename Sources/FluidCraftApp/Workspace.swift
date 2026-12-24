@@ -204,6 +204,10 @@ final class Workspace {
     var pinnStatus = ""
     var pinnLoss: [(epoch: Int, loss: Double)] = []
     var pinnBusy = false
+    // Solver module: a run on the GPU
+    var gpuBusy = false
+    var gpuStatus = ""
+    @ObservationIgnored var gpuJob: GPUFlowJob?
     // AI assistant
     var aiConversation: [AIMessage] = []
     var aiBusy = false
@@ -433,10 +437,16 @@ final class Workspace {
         refreshDisplay()
     }
 
-    /// Calculate: write the case, run it in OpenFOAM, read the results back.
+    /// Calculate with the solver chosen in the Solver module: OpenFOAM (write the case, run it,
+    /// read the results back) or FluidCraft's own solver on the GPU.
     func calculate() {
+        if moduleParams.solver.engine == .gpu { gpuSolve() } else { calculateInOpenFOAM() }
+    }
+
+    /// Calculate in OpenFOAM, whatever the Solver module says.
+    func calculateInOpenFOAM() {
         if foamInstallations.isEmpty && FoamDiscovery.discover().isEmpty {
-            log("No OpenFOAM installation found. FluidCraft solves with OpenFOAM: install it from FluidCraft › Settings › Tools (or point the OpenFOAM page › Installation at one).", .error)
+            log("No OpenFOAM installation found. Install it from FluidCraft › Settings › Tools (or point the OpenFOAM page › Installation at one). The Solver module's GPU solver needs no OpenFOAM, for the cases it can run.", .error)
             return
         }
         calculateWithOpenFOAM()
@@ -444,6 +454,7 @@ final class Workspace {
 
     func stop() {
         if sweepRunning { sweepCancel = true }
+        if gpuBusy { gpuStop(); return }
         guard let job = foamJob else { return }
         foamCancel = true
         job.cancel()

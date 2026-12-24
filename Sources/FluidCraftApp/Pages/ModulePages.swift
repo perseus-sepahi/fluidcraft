@@ -217,6 +217,7 @@ struct ModulePage: View {
             case .airCooledHeatSink: AirCoolingForm(ws: ws)
             case .liquidColdPlate: LiquidCoolingForm(ws: ws)
             case .cadAnalysis: CADAnalysisPage(ws: ws)
+            case .solver: SolverPage(ws: ws)
             case .pinn: PINNPage(ws: ws)
             case .aiAssistant: AIAssistantPage(ws: ws)
             case .tutorials: TutorialsPage(ws: ws)

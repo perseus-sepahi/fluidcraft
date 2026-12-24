@@ -613,9 +613,15 @@ func gpuFlowCommand() throws {
         guard args.count > 2 else { fail("gpu-flow foam <OpenFOAM case folder>") }
         let dir = URL(fileURLWithPath: args[2])
         foamCase = dir
-        c = try flowCase(fromFoam: dir, laminar: args.contains("--laminar"), nu: Double(option("--nu", "")))
-        if !args.contains("--simple") { o = FlowOptions.simplec }
-        o.limitedGradient = !args.contains("--no-limiter")
+        var problems: [String] = []
+        c = try GPUFlowBridge.flowCase(fromFoam: dir, laminar: args.contains("--laminar"), nu: Double(option("--nu", "")), problems: &problems)
+        if !problems.isEmpty { fail("The GPU solver cannot run this case. " + problems.joined(separator: " ")) }
+        // SIMPLE or SIMPLEC, relaxation, limiter and convection scheme as the case's fvSolution and fvSchemes say
+        let (fromCase, notes) = GPUFlowBridge.options(fromFoam: dir)
+        o = fromCase
+        for note in notes { print("note: \(note)") }
+        if args.contains("--simple") { o.consistent = false; o.alphaU = 0.7; o.alphaP = 0.3 }
+        if args.contains("--no-limiter") { o.limitedGradient = false }
         if args.contains("--upwind") { o.linearUpwind = false }
         if let v = Int(option("--sweeps", "")) { o.momentumSweeps = v }
         if let v = Int(option("--p-iter", "")) { o.pressureIterations = v }
@@ -736,46 +742,6 @@ func gpuFlowCommand() throws {
         for i in 0..<V.count { worst = max(worst, norm(U[i] - V[i])); scale = max(scale, norm(V[i])) }
         print(String(format: "Largest velocity difference from the CPU double solution: %.2e of the largest speed", worst / max(scale, 1e-300)))
     }
-}
-
-/// A FlowCase from an OpenFOAM case folder as FluidCraft writes it: the mesh in OpenFOAM's own
-/// numbering, ν, the starting fields of 0/, fixed-value patches as inlets (with their per-face
-/// values), wall patches as walls, the rest as outlets at their pressure.
-func flowCase(fromFoam dir: URL, laminar: Bool, nu override: Double?) throws -> FlowCase {
-    let mesh = try FoamMeshReader.read(url: dir, preserveOrder: true)
-    func text(_ path: String) -> String { (try? String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)) ?? "" }
-    func entry(_ key: String, in s: String) -> String? {
-        guard let r = s.range(of: "\\b" + key + "\\s+([^;]+);", options: .regularExpression) else { return nil }
-        return s[r].dropFirst(key.count).dropLast().trimmingCharacters(in: .whitespaces)
-    }
-    let nu = override ?? Double(entry("nu", in: text("constant/transportProperties"))?.split(separator: " ").last ?? "") ?? 1e-3
-    var c = FlowCase(mesh: mesh, nu: nu)
-    let Uf = try FoamFieldReader.read(url: dir.appendingPathComponent("0/U")), pf = try FoamFieldReader.read(url: dir.appendingPathComponent("0/p"))
-    c.initialVelocity = Uf.internalField?.vectors(count: mesh.nCells)
-    c.initialPressure = pf.internalField?.scalars(count: mesh.nCells)
-    let turbulent = !laminar && text("constant/turbulenceProperties").contains("kOmegaSST")
-    var t = TurbulenceCase()
-    let kf = turbulent ? try FoamFieldReader.read(url: dir.appendingPathComponent("0/k")) : nil
-    let wf = turbulent ? try FoamFieldReader.read(url: dir.appendingPathComponent("0/omega")) : nil
-    if let v = kf?.internalField?.scalars(count: 1)?.first { t.initialK = v }
-    if let v = wf?.internalField?.scalars(count: 1)?.first { t.initialOmega = v }
-    for z in mesh.boundaryZones {
-        let type = Uf.patchTypes[z.name] ?? ""
-        if z.kind == .wall || type == "noSlip" {
-            c.boundaries[z.name] = .wall(velocity: Uf.patchValues[z.name]?.vectors(count: 1)?.first ?? .zero)
-        } else if type == "fixedValue" {
-            c.boundaries[z.name] = .inlet(velocity: .zero)
-            c.faceVelocity[z.name] = Uf.patchValues[z.name]?.vectors(count: z.count)
-        } else if type == "empty" || type == "symmetry" || type == "symmetryPlane" || type == "slip" {
-            c.boundaries[z.name] = .slip
-        } else {
-            c.boundaries[z.name] = .outlet(pressure: pf.patchValues[z.name]?.scalars(count: 1)?.first ?? 0)
-        }
-        if let v = kf?.patchValues[z.name]?.scalars(count: z.count) { t.faceK[z.name] = v }
-        if let v = wf?.patchValues[z.name]?.scalars(count: z.count) { t.faceOmega[z.name] = v }
-    }
-    if turbulent { c.turbulence = t }
-    return c
 }
 
 /// Numbers to hold against OpenFOAM's on the same mesh: the pressure the flow needs (the mean

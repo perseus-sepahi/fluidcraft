@@ -886,6 +886,8 @@ public final class FlowCPU: @unchecked Sendable {
     public var pressure: [Double] { (0..<nC).map { p[$0] } }
     public var fluxes: [Double] { (0..<nF).map { phi[$0] } }
     public var turbulentViscosity: [Double] { turbulent ? (0..<nC).map { nut[$0] } : [] }
+    /// The effective viscosity at each boundary face (at walls with a turbulence model, from the wall function).
+    public var boundaryViscosity: [Double] { (0..<(nF - nI)).map { nuEffB[$0] } }
     public var turbulentEnergy: [Double] { turbulent ? (0..<nC).map { k[$0] } : [] }
     public var specificDissipation: [Double] { turbulent ? (0..<nC).map { om[$0] } : [] }
     /// The wall shear stress over the density at each boundary face (0 where there is no wall).

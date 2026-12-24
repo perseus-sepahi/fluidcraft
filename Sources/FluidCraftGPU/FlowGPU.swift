@@ -26,6 +26,8 @@ public struct FlowReport: Sendable {
     /// The iteration at which the double-precision coupling began; nil if it never did.
     public var switchedAt: Int?
     public var converged = false
+    /// Stopped by the caller (the progress callback said so).
+    public var stopped = false
     public var residuals = FlowResiduals(momentum: .infinity, continuity: .infinity)
     public var seconds = 0.0
     /// Of which on the CPU (double-precision residuals and copying).
@@ -490,8 +492,10 @@ public final class FlowGPU: @unchecked Sendable {
     ///   by as many turbulence passes in 32-bit).
     /// - `coupleBelow`: with `.hybrid`, the residual below which the coupling begins (it also
     ///   begins when the 32-bit residuals stop falling).
+    /// - `progress`: called with every look at the residuals; return false to stop there.
     public func solve(tolerance: Double, maxIterations: Int, precision: FlowPrecision = .hybrid, checkEvery: Int = 20,
-                      cycle: Int = 40, coupleBelow: Double = 1e-4, threads: Int? = nil) throws -> FlowReport {
+                      cycle: Int = 40, coupleBelow: Double = 1e-4, threads: Int? = nil,
+                      progress: ((FlowReport.Step) -> Bool)? = nil) throws -> FlowReport {
         var report = FlowReport()
         let t0 = Date(), startIterations = iterations
         var recent: [Double] = []
@@ -501,6 +505,7 @@ public final class FlowGPU: @unchecked Sendable {
             let r = residuals()
             report.residuals = r
             report.history.append(.init(iteration: iterations - startIterations, residuals: r, double: false))
+            if let progress, !progress(report.history[report.history.count - 1]) { report.stopped = true; break }
             if r.worst < tolerance { report.converged = true; break }
             // not a tenth better than three looks ago: round-off has been reached
             recent.append(r.worst)
@@ -511,7 +516,7 @@ public final class FlowGPU: @unchecked Sendable {
                 report.switchedAt = iterations - startIterations
             } else if stalled { break }
         }
-        if cpu != nil, !report.converged {
+        if cpu != nil, !report.converged, !report.stopped {
             let cpu0 = cpuSeconds, eval0 = cpuEvaluations
             var best = Double.infinity, sinceBest = 0
             while true {
@@ -527,6 +532,7 @@ public final class FlowGPU: @unchecked Sendable {
                 }
                 report.residuals = r
                 report.history.append(.init(iteration: at, residuals: r, double: true))
+                if let progress, !progress(report.history[report.history.count - 1]) { report.stopped = true; break }
                 if done || n == 0 { break }
             }
             report.cpuSeconds = cpuSeconds - cpu0
@@ -553,6 +559,19 @@ public final class FlowGPU: @unchecked Sendable {
         guard let t = turbulence else { return [] }
         let q = f32(t.nut)
         return (0..<nC).map { Double(q[$0]) }
+    }
+
+    /// The face fluxes (m³/s, owner to neighbour).
+    public var fluxes: [Double] {
+        if let cpu { return cpu.fluxes }
+        let q = f32(full.phi)
+        return (0..<nF).map { Double(q[$0]) }
+    }
+
+    /// The effective viscosity at each boundary face (at walls with a turbulence model, from the wall function).
+    public var boundaryViscosity: [Double] {
+        let q = f32(nuEffB)
+        return (0..<geometry.nBoundary).map { Double(q[$0]) }
     }
 
     public var turbulentEnergy: [Double] {

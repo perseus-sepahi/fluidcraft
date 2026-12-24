@@ -217,7 +217,7 @@ struct LivePreviewView: View {
                 .fixedSize()
                 .disabled(ws.isRunning || model.solver == nil)
                 .help("Write this flow as OpenFOAM's initial velocity and pressure, so a run starts from a developed flow")
-            Button("Run with OpenFOAM") { ws.calculate() }
+            Button("Run with OpenFOAM") { ws.calculateInOpenFOAM() }
                 .fixedSize()
                 .disabled(ws.isRunning || ws.mesh == nil)
                 .help("The live preview is approximate; OpenFOAM computes the result")

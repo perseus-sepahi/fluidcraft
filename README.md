@@ -7,7 +7,8 @@ a flow or heat-transfer case, mesh it, solve it with OpenFOAM and look at the re
 
 ![FluidCraft showing the velocity field of a lid-driven cavity](Docs/screenshots/cavity.jpg)
 
-FluidCraft is the interface; [OpenFOAM](https://www.openfoam.com) is the solver. You work through
+FluidCraft is the interface; [OpenFOAM](https://www.openfoam.com) is the solver (with a GPU solver
+of FluidCraft's own, in preview, as a second choice for some cases). You work through
 a familiar Mesh → Setup → Solution → Results sequence; FluidCraft writes the case for OpenFOAM,
 runs it on your Mac's cores and reads the results back into its own graphics. Meshes come from
 OpenFOAM's blockMesh and snappyHexMesh and from Gmsh, including meshes of your own CAD models.
@@ -44,6 +45,11 @@ Homebrew), or shows where to download them.
 - **Live preview on the GPU**: the flow of the case you are setting up, computed on the Mac's
   GPU many times a second (a lattice Boltzmann solver in Metal), so you see where it goes and
   whether it sheds vortices before starting an OpenFOAM run, and can start OpenFOAM from it.
+- **A choice of solver** (the Solver module): Calculate solves with OpenFOAM, as always, or, in
+  preview, with FluidCraft's own solver on the Mac's GPU. That one does steady, incompressible
+  flow, laminar or with k-ω SST, and needs no OpenFOAM. On the turbulent-pipe tutorial (394,000
+  cells) it gave OpenFOAM's inlet pressure and wall shear within 0.004 %, about 10 times sooner
+  than OpenFOAM on the 18 cores of an M5 Max; small cases gain nothing.
 - **Pressure on the GPU in OpenFOAM**: a Metal plug-in that solves OpenFOAM's pressure equation
   on the Mac's GPU, serial or parallel, with the same results: transient runs about 1.5× faster
   per time step on an M5 Max with 6 cores and 2.2× on one core (1.36× on an M3 Pro with 6 cores).
@@ -107,6 +113,7 @@ Scripts/build-app.sh            # dist/FluidCraft.app, signed for this Mac only
 Scripts/build-app.sh install    # also copies it to /Applications
 swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM skip without it
 Scripts/gpu-benchmark.sh 1 6    # GPU pressure solver against GAMG on 1 and 6 cores (needs OpenFOAM)
+Scripts/gpu-flow-benchmark.sh pipe   # the GPU solver against simpleFoam on the turbulent pipe (needs OpenFOAM and Gmsh)
 ```
 
 SwiftPM fetches [Sparkle](https://sparkle-project.org) (update checks), the one library

@@ -7,11 +7,12 @@ how to use it.
 
 FluidCraft is the graphical interface; OpenFOAM is the solver. FluidCraft writes the setup as an
 OpenFOAM case, runs it in an installed OpenFOAM and reads the results back into a Metal graphics
-window. It adds only what OpenFOAM does not have: the setup pages and their mapping to OpenFOAM
+window. Since 1.4 a solver of FluidCraft's own on the GPU is a second choice for steady
+incompressible cases (a preview; see "The GPU solver"). It adds only what OpenFOAM does not have: the setup pages and their mapping to OpenFOAM
 dictionaries, application modules, CAD import and samples, standard initialization (values,
 expressions, patches), in-app post-processing, Python post-processing scripts, physics-informed
-neural networks and an AI assistant. FluidCraft had its own finite-volume solvers until November
-2026; they are kept in the git history (tag `pre-openfoam-only-2026-11-24`).
+neural networks and an AI assistant. FluidCraft had its own finite-volume solvers on the CPU until
+November 2026; they are kept in the git history (tag `pre-openfoam-only-2026-11-24`).
 
 ## What is in it
 
@@ -27,6 +28,7 @@ selector)
 | General CFD & CAD | CAD Import & Analysis | your CAD file or one of nine samples, units, analysis type (external aerodynamics, internal flow, conjugate heat sink), flow direction and speed, fluid, solid, heat load, mesher, resolution, prism layers |
 | General CFD & CAD | Tutorials & Validation | the textbook cases and the validation suite |
 | General CFD & CAD | Custom Case | mesh generation or import, then the Setup and Solution pages |
+| General CFD & CAD | Solver: OpenFOAM or GPU | what Calculate solves with: OpenFOAM, or FluidCraft's own solver on the GPU (preview) with its double-precision switch, tolerance and iteration limit |
 | Pre & Post-Processing | Pre-Processing | mapFields from another case, setFields regions (box, sphere, cylinder) with field values, applyBoundaryLayer, full checkMesh |
 | Pre & Post-Processing | Post-Processing | derived fields (vorticity, Q, λ₂, enstrophy, Courant, Péclet, Mach, wall shear, y⁺, wall heat flux, stream function, flow type, turbulence fields), line samples into the XY plot, iso-surfaces, streamlines, VTK and EnSight export, run after every solve or on demand |
 | AI & Machine Learning | Physics-Informed Neural Network | mode (physics / hybrid / surrogate), layers, neurons, activation, Fourier features, Adam epochs, learning rate and decay, L-BFGS, batch sizes, loss weights, energy, device, seed, Python and PyTorch status with Install / Repair |
@@ -388,10 +390,26 @@ The same profiling found that the wall shear stress and y⁺ were computed on ev
 only at write time (`executeControl writeTime`), with identical results to within the
 run-to-run variation of parallel runs.
 
-### Prototype: the whole solver on the GPU
+### The GPU solver (Solver module, preview)
 
-`Sources/FluidCraftGPU`, `fluidcraft-cli gpu-flow`, built 23 to 24 December 2026 to measure what a
-solver that runs entirely on the Mac's GPU could gain over OpenFOAM. It is not used by the app.
+`Sources/FluidCraftGPU`, built 23 to 24 December 2026 to measure what a solver that runs entirely
+on the Mac's GPU could gain over OpenFOAM, and since 1.4 a second choice of solver in the app.
+
+**In the app.** *Solve with* on Run Calculation and in the module General CFD & CAD › Solver:
+OpenFOAM or GPU sets what Calculate uses (`SolverSettings.engine`, kept with the case; console
+`/solve/engine openfoam|gpu`, and `/gpu/solve` to run it once). A case goes to the GPU solver the
+way it goes to OpenFOAM (`GPUFlowBridge` in FluidCraftFoam): FluidCraft writes its OpenFOAM
+dictionaries and starting fields into a scratch folder, without the mesh, and the conditions,
+per-face inlet values, SIMPLE or SIMPLEC, relaxation factors, gradient limiter and convection
+scheme are read from those, so both solvers are given the same problem. What the solver cannot do
+is said before anything runs: any application but simpleFoam, a turbulence model other than k-ω
+SST, solid, porous or rotating zones, sources, a wall treatment other than Spalding's, outlets
+without one fixed pressure. Where it departs from the case it says so in the console (Green–Gauss
+gradients where the case asks for least squares; a velocity relaxation above 0.95 is held there).
+The result comes back as a FluidCraft solution (pressure in Pa, mass fluxes, wall shear and y⁺),
+so the Results pages, the report definitions and the residual plot work on it; it is not written
+to the OpenFOAM case folder. `GPUModuleTests` (5 tests) runs the cavity tutorial's case through
+this path against Ghia et al., a turbulent flat plate against the CPU reference, and the refusals.
 
 **What it solves.** Steady, incompressible flow on any FluidCraft mesh (cells of any shape, face by
 face), laminar or with the k-ω SST model, with fixed-velocity walls and inlets, fixed-pressure
@@ -432,7 +450,7 @@ falling at the rate of an all-double solver. The CPU's share of the time is a fe
 turbulence a cycle is 10 iterations with the eddy viscosity frozen, followed by 10 passes of the
 turbulence model on the GPU; k and ω themselves stay in 32-bit.
 
-**Checks** (`GPUFlowTests`, 15 tests, no OpenFOAM needed; `FlowCPU` is the same method in double on
+**Checks** (`GPUFlowTests`, 15 tests of the solver itself, no OpenFOAM needed; `FlowCPU` is the same method in double on
 the CPU cores):
 
 | Check | Result |
@@ -651,7 +669,7 @@ fluidcraft-cli export result.fluidcraft --foam ./foamCase
 fluidcraft-cli mesh-cad part.stl --unit mm --internal --bl-first 1e-4 --bl-layers 8        # STL/OBJ/PLY/OFF/3MF through Gmsh
 fluidcraft-cli foam detect                                                             # OpenFOAM installations
 fluidcraft-cli foam gpu-plugin --output dir                                            # the GPU solver ready-made for each installation
-fluidcraft-cli gpu-flow cavity3d --n 64 --re 1000 --mode hybrid --tol 1e-9            # prototype: the whole solver on the GPU
+fluidcraft-cli gpu-flow cavity3d --n 64 --re 1000 --mode hybrid --tol 1e-9            # the GPU solver on a built-in case
 fluidcraft-cli gpu-flow foam ~/FluidCraft/run1 --mode gpu32 --compare-foam 400        # … on a case FluidCraft wrote, against OpenFOAM's result
 fluidcraft-cli foam mesh body.step --unit mm --levels 3,5 --layers 5 --cores 8 --save body.fluidcraft   # snappyHexMesh
 fluidcraft-cli run body.fluidcraft --turbulence kOmegaSST --cores 8 --iterations 1000 --save result.fluidcraft
@@ -717,10 +735,10 @@ Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log 
                        snappyHexMesh meshing, mesh conversion (fluentMeshToFoam, gmshToFoam), external tools
                        (detection, Homebrew installs), tutorials, benchmarks, validation suite, modules, PINN,
                        Python post-processing, DMD and noise, run comparison, sweeps and grid convergence,
-                       surface check
+                       surface check; GPUFlowBridge (FluidCraft cases to the GPU solver and its results back)
 Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
-Sources/FluidCraftGPU      prototype: a whole flow solver on the Metal GPU (laminar and k-ω SST) with double precision
-                       from the CPU, its CPU reference, the pressure multigrid, small test meshes (not used by the app)
+Sources/FluidCraftGPU      the GPU solver (Solver module, preview): steady incompressible flow, laminar and k-ω SST, on
+                       Metal with double precision from the CPU; its CPU reference, the pressure multigrid, test meshes
 OpenFOAM/metalSolvers      GPU pressure solver for OpenFOAM (metalAMGPCG): OpenFOAM C++ solver + Objective-C++ Metal bridge,
                        built with wmake (build.sh): ready-made into the app, or on the user's Mac
 Sources/FluidCraftApp      SwiftUI app and Metal renderer; undo and redo (WorkspaceUndo, over EditHistory in
@@ -751,7 +769,7 @@ does not set up yet. The main gaps against Fluent, grouped by area:
 - Fluent's coupled pressure-based solver, pseudo-transient and FMG initialization have no OpenFOAM equivalent; OpenFOAM's segregated SIMPLE/PIMPLE/PISO and the density-based rhoCentralFoam are what FluidCraft drives.
 
 **Scale and performance**
-- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has no counterpart: OpenFOAM builds and solves its equations on the CPU, and FluidCraft moves only the pressure solve to the Mac's GPU (its Metal plug-in: transient time steps about 1.5× faster on an M5 Max with 6 cores and 1.36× on an M3 Pro, no gain on steady runs; see above). The GPU also runs FluidCraft's approximate live preview.
+- OpenFOAM runs in parallel with MPI (`--cores`), on one Mac here; clusters are possible by exporting the case. Fluent's multi-GPU solver has a small counterpart: OpenFOAM builds and solves its equations on the CPU, and FluidCraft can move the pressure solve to the Mac's GPU (its Metal plug-in: transient time steps about 1.5× faster on an M5 Max with 6 cores and 1.36× on an M3 Pro, no gain on steady runs; see above), or, for steady incompressible flow, solve the whole case on the GPU with its own solver (a preview: laminar or k-ω SST, one GPU, about 10 times sooner than OpenFOAM on the turbulent pipe). The GPU also runs FluidCraft's approximate live preview.
 
 **Customisation, automation and post-processing**
 - UDFs and PyFluent: FluidCraft has JSON cases, a CLI, console commands, Python post-processing scripts, OpenFOAM coded conditions through raw dictionary text, and custom OpenFOAM stages.

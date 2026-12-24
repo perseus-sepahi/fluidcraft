@@ -53,6 +53,8 @@ extension Workspace {
       /openfoam/run | write | load | clean   run, write, load results of, or clean the OpenFOAM case
       /openfoam/set <key> <value>            application, turbulence, cores, dir, installation, writeFormat, initialFields, endTime, deltaT, writeEvery, gpuPressure
       /tools/build-gpu-solver                install the Metal GPU pressure solver for OpenFOAM (ready-made, or built)
+      /solve/engine openfoam|gpu             what Calculate solves with (the Solver module)
+      /gpu/solve [iterations] | /gpu/stop | /gpu/check   solve the open case on the GPU now (preview), stop it, or ask whether it can
       /openfoam/paraview                     open the case in ParaView
       /mesh/cad <path> [gmsh|snappy] [internal] [axis=0|1|2] [unit=mm]   import and mesh CAD (STEP, IGES, BREP, STL, OBJ, PLY, OFF, 3MF)
       /cad/sample <name>                     open a CAD sample on the CAD Analysis page (\(CADSample.allCases.map(\.rawValue).joined(separator: ", ")))
@@ -148,6 +150,19 @@ extension Workspace {
                     try MetalSolverPlugin.install(env) { m in DispatchQueue.main.async { self.log(m) } }
                 } catch { DispatchQueue.main.async { self.log("\(error)", .error) } }
             }
+        case "/solve/engine":
+            if let a = arg(0)?.lowercased(), let e = SolverEngine.allCases.first(where: { $0.rawValue == a }) {
+                moduleParams.solver.engine = e
+                log("Calculate solves with: \(e.title).")
+            } else { log("usage: /solve/engine openfoam|gpu (now: \(moduleParams.solver.engine.rawValue))", .warning) }
+        case "/gpu/solve":
+            if let n = arg(0).flatMap(Int.init) { moduleParams.solver.maxIterations = n }
+            gpuSolve()
+        case "/gpu/stop":
+            gpuStop()
+        case "/gpu/check":
+            let problems = gpuUnsupported
+            log(problems.isEmpty ? "The GPU solver can run this case." : "The GPU solver cannot run this case. " + problems.joined(separator: " "))
         case "/module":
             if let a = arg(0), let m = AppModule.allCases.first(where: { $0.rawValue.lowercased() == a.lowercased() }) {
                 activeModule = m; selection = .module

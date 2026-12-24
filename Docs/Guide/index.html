@@ -109,6 +109,7 @@
   <tr><td>CAD Import &amp; Analysis</td><td>Your STEP, IGES, STL… file or a sample: external aerodynamics, internal flow or a conjugate heat sink, meshed and set up automatically.</td></tr>
   <tr><td>Tutorials &amp; Validation</td><td>Textbook cases and the validation suite, which checks FluidCraft and OpenFOAM against published results.</td></tr>
   <tr><td>Custom Case</td><td>Your own mesh and setup.</td></tr>
+  <tr><td>Solver: OpenFOAM or GPU</td><td>What <em>Calculate</em> solves the case with: OpenFOAM, as always, or (a preview) FluidCraft's own solver on your Mac's GPU.</td></tr>
   <tr><td>Pre-Processing</td><td>OpenFOAM's mapFields, setFields, applyBoundaryLayer and a full checkMesh.</td></tr>
   <tr><td>Post-Processing</td><td>Derived fields (vorticity, Q, y⁺, wall shear…), line samples, iso-surfaces, streamlines, VTK and EnSight export.</td></tr>
   <tr><td>Physics-Informed Neural Network</td><td>Trains a neural network on the case with PyTorch and loads its prediction as a solution.</td></tr>
@@ -129,6 +130,8 @@
 <h2 id="running">Running OpenFOAM</h2>
 <p><em>Run Calculation</em> (or <kbd>⌘R</kbd>) writes the case into <code>~/FluidCraft/&lt;case title&gt;</code> and runs it. FluidCraft picks the OpenFOAM application from your setup (simpleFoam, pimpleFoam, buoyant and compressible solvers, chtMultiRegionFoam for conjugate heat transfer, rhoCentralFoam for supersonic flow); the <em>OpenFOAM</em> page lets you override it and set the number of cores.</p>
 <p>The case folder is a normal OpenFOAM case with an <code>Allrun</code> script, so you can also run it in a terminal or on another computer. Solve › Load OpenFOAM Results reads results back.</p>
+<p><strong>Solving on the GPU (preview).</strong> FluidCraft has a flow solver of its own that runs entirely on your Mac's GPU. Choose it under <em>Solve with</em> on the <em>Run Calculation</em> page, or in the module <em>General CFD &amp; CAD › Solver: OpenFOAM or GPU</em>; <em>Calculate</em> then uses it, and the choice is kept with the case. It solves steady, incompressible flow, laminar or with the k-ω SST model, with the case's own boundary conditions, relaxation factors and schemes, and it needs no OpenFOAM. The page says whether it can run the open case; heat transfer, transient runs, compressible flow, other turbulence models and solid, porous or rotating zones need OpenFOAM. Its result becomes the current solution, so the Results pages, reports and the residual plot work as usual; it is not written to the OpenFOAM case folder.</p>
+<p>The GPU computes in 32-bit, which carries a flow to residuals near 10<sup>−7</sup>. With <em>Double precision from the CPU</em> on (the default), the CPU takes the flow over in double precision once that limit is close and the GPU solves for the corrections. On the turbulent-pipe tutorial (394,000 cells) the GPU solver gave OpenFOAM's inlet pressure and wall shear within 0.004 %, about 10 times sooner than OpenFOAM on the 18 cores of an M5 Max; cases under about 10,000 cells gain nothing. It is a preview: treat OpenFOAM as the reference for results you rely on.</p>
 <p><strong>Pressure on the GPU.</strong> FluidCraft can have OpenFOAM solve pressure on your Mac's GPU with its Metal plug-in (OpenFOAM page › Linear Solvers › <em>Pressure on the GPU</em>). FluidCraft comes with it ready-made for OpenFOAM v2606 and installs it into OpenFOAM on first use (or from Settings › Tools), checking that OpenFOAM loads it. For other OpenFOAM versions it builds it once per installation, which needs Apple's command line developer tools (<code>xcode-select --install</code>). It makes transient runs about 1.5× faster per time step on an M5 Max with 6 cores, 2.2× on one core, and 1.36× on an M3 Pro with 6 cores; steady runs are no faster on several cores, so <em>Automatic</em> uses it for transient runs only. Results are the same as with OpenFOAM's own solver to within the solver tolerance. A case written this way needs the plug-in wherever it runs.</p>
 <div class="note"><strong>Custom OpenFOAM content.</strong> A case can carry extra stages, function objects or dictionary text. OpenFOAM features such as <code>#codeStream</code> can run programs, so when you open a case from someone else that contains such content, FluidCraft lists it and asks you to approve it before anything runs.</div>
 
@@ -194,6 +197,7 @@ cp.report("max speed", speed.max(), "m/s")</code></pre>
 <h2 id="console">Console and command line</h2>
 <p>The console under the graphics accepts commands; type <code>help</code> for the list. For example:</p>
 <pre><code>/tutorial cavity
+/solve/engine gpu
 /solve/iterate 500
 /display/contour pressure
 /report/forces</code></pre>

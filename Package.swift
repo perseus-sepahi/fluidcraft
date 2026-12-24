@@ -30,11 +30,12 @@ let package = Package(
         .target(name: "FluidCraftPost", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: numeric),
         // OpenFOAM backend: installation discovery, case writer, staged runner, log parsing,
         // result reading and snappyHexMesh CAD meshing.
-        .target(name: "FluidCraftFoam", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
+        .target(name: "FluidCraftFoam", dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftGPU"], swiftSettings: plain),
         // Live preview: a lattice Boltzmann solver on the Metal GPU, filled from the case being set up.
         .target(name: "FluidCraftLive", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
-        // Prototype: a whole flow solver on the Metal GPU (32-bit) with double-precision coupling
-        // to the CPU, its CPU reference, and small test meshes. Not used by the app yet.
+        // A whole flow solver on the Metal GPU (32-bit) with double precision from the CPU: steady
+        // incompressible flow, laminar or k-ω SST; its CPU reference and small test meshes. The
+        // GPU Solver module runs cases with it (GPUFlowBridge in FluidCraftFoam).
         .target(name: "FluidCraftGPU", dependencies: ["FluidCraftMesh"], swiftSettings: numeric),
         .executableTarget(
             name: "FluidCraftApp",

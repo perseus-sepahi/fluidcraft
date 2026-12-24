@@ -59,6 +59,7 @@ extension Workspace {
     var runningWork: [String] {
         var w: [String] = []
         if sweepRunning { w.append("a parameter sweep in OpenFOAM") }
+        else if gpuBusy { w.append("a run on the GPU") }
         else if isRunning { w.append("an OpenFOAM run") }
         if isMeshing { w.append("meshing") }
         if pinnBusy { w.append("neural-network training") }
