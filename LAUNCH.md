@@ -1,5 +1,37 @@
 # FluidCraft launch record
 
+## 1.4 — 23 December 2026
+
+A choice of solver: the module General CFD & CAD › Solver: OpenFOAM or GPU, and "Solve with" on Run
+Calculation, let Calculate use OpenFOAM, as before, or FluidCraft's own solver on the GPU (a
+preview: steady incompressible flow, laminar or k-ω SST, simpleFoam's method in Metal in 32-bit
+with double precision from the CPU). Measured on an M5 Max against OpenFOAM v2606 on 18 ranks with
+`Scripts/gpu-flow-benchmark.sh`: the turbulent-pipe tutorial (393,774 cells) about 10 times sooner
+with inlet pressure and wall shear within 0.004 % of OpenFOAM's; laminar cavities of 0.26 and 1
+million cells 4 to 7 times sooner. Before release its tests found that the damping at slip and 2D
+planes has to be implicit (left explicit it grew on meshes of 24 or 48 cells a side) and that
+Metal's `tanh` of a large number is NaN. Also: Undo and Redo; the Metal pressure plug-in
+ready-made for OpenFOAM v2606; update checks with Sparkle 2; a Homebrew cask. A first 1.4 build
+(33, 8 December, without the solver) was not published: the notary keychain profile was missing.
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.4 (35) | GitHub release `v1.4`: `FluidCraft.dmg` and `appcast.xml`; Homebrew `perseus-sepahi/tap/fluidcraft` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.4
+- Updates: the feed is `appcast.xml` on the latest GitHub release, signed with the EdDSA key in the
+  login keychain (account `fluidcraft`; public key in `macOS/Direct/sparkle-public-key.txt`). The key
+  signs every later update: keep a copy of it outside this Mac
+  (`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account fluidcraft -x <file>`).
+- Homebrew tap: https://github.com/perseus-sepahi/homebrew-tap, created with this release
+  (`Casks/fluidcraft.rb`, copied from `macOS/Homebrew/fluidcraft.rb` after `Scripts/update-cask.sh`);
+  `brew audit --cask --online` and `brew style` pass.
+- Checked after publishing: the downloaded disk image has the cask's sha256 (3eca068f…fea143), the
+  feed from `releases/latest/download/appcast.xml` is the one built, and Sparkle's `sign_update
+  --verify` accepts the image's signature.
+- Website: the privacy policy describes update checks (effective 23 December 2026); the support
+  page has the Homebrew install.
+
 ## 1.3 — 6 December 2026
 
 Pressure on the GPU in OpenFOAM: the Metal plug-in `metalAMGPCG` (32-bit multigrid-preconditioned
