@@ -392,7 +392,7 @@ run-to-run variation of parallel runs.
 
 ### The GPU solver (Solver module, preview)
 
-`Sources/FluidCraftGPU`, built 23 to 24 December 2026 to measure what a solver that runs entirely
+`Sources/FluidCraftGPU`, built 23 December 2026 to measure what a solver that runs entirely
 on the Mac's GPU could gain over OpenFOAM, and since 1.4 a second choice of solver in the app.
 
 **In the app.** *Solve with* on Run Calculation and in the module General CFD & CAD › Solver:
@@ -505,7 +505,7 @@ Time to the same accuracy, the GPU with the coupling against OpenFOAM on 18 rank
   Converged to residuals of 10⁻⁹, the GPU run took 4,040 iterations and 65.5 s, 1.7 s of it in the
   CPU's 89 double-precision passes.
 
-**Turbulent, on a real mesh, against OpenFOAM** (`Scripts/gpu-flow-benchmark.sh pipe`; 24 December
+**Turbulent, on a real mesh, against OpenFOAM** (`Scripts/gpu-flow-benchmark.sh pipe`; 23 December
 2026). The turbulent-pipe tutorial exactly as FluidCraft writes it for OpenFOAM: 393,774 cells
 (Gmsh tetrahedra with snappyHexMesh prism layers), Re = 20,000, k-ω SST with Spalding and ω wall
 functions, SIMPLEC (U 0.9, p 1, k and ω 0.8), limited gradients. The GPU solver read that case
