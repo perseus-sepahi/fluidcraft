@@ -171,6 +171,33 @@ case writing, the OpenFOAM run and reading the fields back.
 | Mach 2.5, 15° ramp (rhoCentralFoam) | p₂/p₁ | 2.4696 (oblique-shock theory) | 2.4687 |
 | Turbulent pipe Re=20 000, SST, Gmsh tetrahedra + 14 snappyHexMesh layers (394k cells, wall y⁺ 0.48) | Darcy f from dp/dx / from wall shear, x/D 5.5–8.5 | Petukhov 0.02615 (pipe not fully developed, see notes) | 0.02539 (−2.9 %) / 0.02394 (−8.5 %) |
 
+**OpenFOAM v2612** (released December 2026; checked on 24 December 2026 on an M5 Max, with v2606
+beside it). `fluidcraft-cli validate all --cores 4` passes all 17 checks on both versions, the
+steady and compressible cases with the same numbers to the digits shown above, and the test suite
+passes on both. The cylinder wake varies between identical runs on either version (seven runs on
+v2606: St 0.1630–0.1647, mean C_D 1.324–1.340; eight on v2612: 0.1641–0.1646 and 1.334–1.339, and
+one that missed the band with 0.1574 and 1.291): potentialFoam's initialisation replaces the
+velocity kick meant to start the shedding, so it starts from round-off, saturates near t = 120, and
+the measurement from t = 100 depends on when. Two things changed in v2612 that FluidCraft has to
+know about:
+- **Linear-solver interface.** A solver now receives the coefficients of all coupled boundaries as
+  one field with an offset per interface, where it used to receive one field per interface. The GPU
+  pressure plug-in's source compiles for either (it asks `OPENFOAM >= 2612`, the version number
+  OpenFOAM's `wmake` defines); FluidCraft 1.4's source did not compile for v2612, so its runs there
+  said so and used GAMG.
+- **Wall shear stress.** The `wallShearStress` function object now writes only the part of the
+  viscous stress that lies along the wall; up to v2606 it wrote the whole viscous stress on the
+  wall. FluidCraft sums that field for the viscous part of its force and moment reports, which on
+  v2612 then differed from OpenFOAM's own `forceCoeffs` (Schäfer–Turek C_D 5.568 against 5.578;
+  2.7 % on a coarse cylinder). FluidCraft now writes `wallTraction true;`, v2612's switch for the
+  earlier output, which earlier versions ignore: the two agree again on both versions
+  (`FoamPhysicsTests.forcesMatchOpenFOAMsOwn`).
+
+With several OpenFOAM versions installed FluidCraft uses the newest, a case can name another
+(OpenFOAM › Installation), and the environment variable `FLUIDCRAFT_OPENFOAM` (a version such as
+`v2606`, or the path of an OpenFOAM `.app`, tree or `etc/bashrc`, which may be outside the usual
+places) puts one first for the tests and the command-line tool.
+
 OpenFOAM integration tests (`swift test`, each checked against an exact or independent result):
 
 | Case | Quantity | Reference | Result |
@@ -326,16 +353,19 @@ solver, `metalAMGPCG` in `libmetalSolvers`, selected in `fvSolution` and loaded 
   multigrid hierarchy) and compares a fingerprint of each rank's addressing on every solve; when
   any rank's mesh has changed, every rank rebuilds it together. Runs with adaptive mesh refinement
   use GAMG, because each refinement would rebuild the plan on one CPU core.
-- **Install.** The app carries the plug-in ready-made for the OpenFOAM it was released with
-  (`Contents/Frameworks/libmetalSolvers-v2606-darwin64ClangDPInt32Opt.dylib`, named for
-  `WM_PROJECT_VERSION` and `WM_OPTIONS`, built for macOS 15 by `Scripts/build-app.sh` through
-  `fluidcraft foam gpu-plugin`). For a matching installation FluidCraft copies it into
-  `FOAM_USER_LIBBIN` as a new file (so it carries no quarantine flag from a downloaded app) and
+- **Install.** The app carries the plug-in ready-made for the OpenFOAM versions it was released
+  for, v2606 and v2612 (`Contents/Frameworks/libmetalSolvers-v2606-darwin64ClangDPInt32Opt.dylib`
+  and `…-v2612-…`, about 200 KB each, named for `WM_PROJECT_VERSION` and `WM_OPTIONS`, built for
+  macOS 15 by `Scripts/build-app.sh` through `fluidcraft foam gpu-plugin`, which builds one for
+  every OpenFOAM it finds; a release needs both). For a matching installation FluidCraft copies it
+  into `FOAM_USER_LIBBIN` as a new file (so it carries no quarantine flag from a downloaded app) and
   checks it with OpenFOAM's `foamHasLibrary` before a run relies on it; a copy that does not load
   is removed. Other installations compile it from the source in the app with their `wmake` and
   Apple's command line developer tools. Either happens on first use or from Settings › Tools, and a
-  stamp file records the plug-in version so a newer FluidCraft replaces older copies. A case that
-  uses it only runs where the plug-in is installed.
+  stamp file records the plug-in version so a newer FluidCraft replaces older copies. Installs
+  happen one at a time, and a built library is put in place in one step when it is complete, so
+  runs that start together install it once and never find it missing. A case that uses it only
+  runs where the plug-in is installed.
 - **Floating-point traps.** OpenFOAM traps floating-point exceptions (`FOAM_SIGFPE`) and Apple's
   GPU driver does arithmetic that would trip them (on Apple silicon a trap arrives as SIGILL), so
   traps are off inside every call into Metal and OpenFOAM's settings are restored afterwards.
@@ -589,7 +619,7 @@ Requirements: macOS 15+, Xcode 16+ (Swift 6) to build (on the macOS 27 SDK Swift
 
 | Tool | Needed for | Homebrew command |
 |---|---|---|
-| OpenFOAM (ESI, v2406 or newer; the macOS `.app` from [gerlero/openfoam-app](https://github.com/gerlero/openfoam-app), about 1 GB, or any tree with `etc/bashrc`) | required: every solve, blockMesh, snappyHexMesh, potentialFoam, mesh conversion | `brew install gerlero/openfoam/openfoam` |
+| OpenFOAM (ESI, v2406 or newer, tested with v2606 and v2612; the macOS `.app` from [gerlero/openfoam-app](https://github.com/gerlero/openfoam-app), about 1 GB, or any tree with `etc/bashrc`) | required: every solve, blockMesh, snappyHexMesh, potentialFoam, mesh conversion | `brew install gerlero/openfoam/openfoam` |
 | Gmsh | required for the Gmsh templates, CAD import and CAD analysis | `brew install gmsh` (or Gmsh.app from gmsh.info; any path can be chosen in Settings › Tools) |
 | ParaView | optional: *Open OpenFOAM Case in ParaView* | `brew install --cask paraview` |
 | Python 3 with NumPy | optional: Python post-processing scripts; PyTorch for PINNs is installed from Settings › Machine Learning | `brew install python numpy` |
@@ -602,6 +632,7 @@ Scripts/build-app.sh            # → dist/FluidCraft.app (release, ad-hoc signe
 Scripts/build-app.sh install    # also copies it to /Applications
 Scripts/build-app.sh release    # Developer ID, notarized: macOS/Direct/FluidCraft.dmg and appcast.xml
 swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM are skipped without an installation
+FLUIDCRAFT_OPENFOAM=v2606 swift test -c release -Xswiftc -enable-testing   # the same with one of several installed OpenFOAM versions
 ```
 
 The app icon is drawn by `Scripts/make-icon.swift` (`Assets/AppIcon.icns`). The bundle is ad-hoc signed for this Mac; distributing it to others needs a Developer ID signature and notarization. `build-app.sh` embeds Sparkle (without its XPC services, which only sandboxed apps use) and, when OpenFOAM is installed, the ready-made GPU pressure solver; it signs the nested code first and the app last.

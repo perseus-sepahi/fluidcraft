@@ -24,6 +24,13 @@
 #include "lduMatrix.H"
 #include <string>
 
+// The coefficients of the coupled boundaries, as OpenFOAM hands them to a linear solver: one field
+// per interface up to v2606; since v2612 one field for all interfaces, with each interface's
+// offset into it. (wmake defines OPENFOAM as the version number.)
+#if defined(OPENFOAM) && OPENFOAM >= 2612
+    #define FCMETAL_FLAT_INTERFACE_COEFFS 1
+#endif
+
 namespace Foam
 {
 
@@ -42,6 +49,16 @@ class metalAMGPCG
         const scalar relTol = -1
     ) const;
 
+    //- result = A psi, with the coupled boundaries (OpenFOAM's Amul).
+    void multiply(scalarField& result, const scalarField& psi, const direction cmpt) const;
+
+    //- The boundary coefficients of interface i.
+    #ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+    SubField<scalar> boundaryCoeffs(const label i) const { return interfaceBouCoeffs(i); }
+    #else
+    const scalarField& boundaryCoeffs(const label i) const { return interfaceBouCoeffs_[i]; }
+    #endif
+
 public:
 
     TypeName("metalAMGPCG");
@@ -50,8 +67,14 @@ public:
     (
         const word& fieldName,
         const lduMatrix& matrix,
+    #ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+        const scalarField& interfaceBouCoeffsData,
+        const scalarField& interfaceIntCoeffsData,
+        const labelUList& coeffsOffsets,
+    #else
         const FieldField<Field, scalar>& interfaceBouCoeffs,
         const FieldField<Field, scalar>& interfaceIntCoeffs,
+    #endif
         const lduInterfaceFieldPtrsList& interfaces,
         const dictionary& solverControls
     );

@@ -53,7 +53,7 @@ Homebrew), or shows where to download them.
 - **Pressure on the GPU in OpenFOAM**: a Metal plug-in that solves OpenFOAM's pressure equation
   on the Mac's GPU, serial or parallel, with the same results: transient runs about 1.5× faster
   per time step on an M5 Max with 6 cores and 2.2× on one core (1.36× on an M3 Pro with 6 cores).
-  It comes ready-made for OpenFOAM v2606; for other versions FluidCraft builds it.
+  It comes ready-made for OpenFOAM v2606 and v2612; for other versions FluidCraft builds it.
 - **Results** in the app: contours, vectors, pathlines, cut planes, iso-surfaces, XY plots, forces
   and flow reports; step through and play the saved times of a transient run and write them to a
   movie; one-click export to ParaView.
@@ -112,6 +112,7 @@ switches to Xcode's toolchain by itself, and for `swift test` select Xcode first
 Scripts/build-app.sh            # dist/FluidCraft.app, signed for this Mac only
 Scripts/build-app.sh install    # also copies it to /Applications
 swift test -c release -Xswiftc -enable-testing   # tests that need OpenFOAM skip without it
+FLUIDCRAFT_OPENFOAM=v2606 swift test -c release -Xswiftc -enable-testing   # with one of several OpenFOAM versions (or the path of its .app)
 Scripts/gpu-benchmark.sh 1 6    # GPU pressure solver against GAMG on 1 and 6 cores (needs OpenFOAM)
 Scripts/gpu-flow-benchmark.sh pipe   # the GPU solver against simpleFoam on the turbulent pipe (needs OpenFOAM and Gmsh)
 ```

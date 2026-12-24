@@ -142,8 +142,34 @@ public enum FoamSolveError: Error, CustomStringConvertible, Sendable {
 
 public enum FoamDiscovery {
 
-    /// Every installation that can be found in the usual places, best first.
+    /// Every installation that can be found in the usual places, best first. The environment
+    /// variable `FLUIDCRAFT_OPENFOAM` names the one to put first (see `preferring`), so the tests
+    /// and the command-line tool can run with each of several installed versions.
     public static func discover(fileManager fm: FileManager = .default) -> [FoamInstallation] {
+        preferring(ProcessInfo.processInfo.environment["FLUIDCRAFT_OPENFOAM"], in: found(fileManager: fm), fileManager: fm)
+    }
+
+    /// `list` with the installation that `choice` names first: a path (an OpenFOAM `.app`, a tree
+    /// with `etc/bashrc` or the bashrc itself, which need not be in one of the usual places), or the
+    /// version of one in the list ("v2606" or "2606"). Anything else leaves the order as it is.
+    static func preferring(_ choice: String?, in list: [FoamInstallation], fileManager fm: FileManager = .default) -> [FoamInstallation] {
+        guard let choice = choice?.trimmingCharacters(in: .whitespaces), !choice.isEmpty else { return list }
+        let first: FoamInstallation?
+        if choice.contains("/") || choice.hasPrefix("~") {
+            first = installation(at: URL(fileURLWithPath: (choice as NSString).expandingTildeInPath), fileManager: fm)
+        } else {
+            let number = versionNumber(choice)
+            first = number > 0 ? list.first { versionNumber($0.version) == number } : nil
+        }
+        guard let first else { return list }
+        // a bundle given by path may have its volume mounted: that tree is the same installation
+        let key = (first.version ?? first.name).lowercased()
+        return [first] + list.filter {
+            $0.id != first.id && !(first.kind != .sourcedTree && $0.kind == .sourcedTree && ($0.version ?? $0.name).lowercased() == key)
+        }
+    }
+
+    private static func found(fileManager fm: FileManager) -> [FoamInstallation] {
         var found: [FoamInstallation] = []
 
         // 1. App bundles in /Applications — the common case on a Mac.

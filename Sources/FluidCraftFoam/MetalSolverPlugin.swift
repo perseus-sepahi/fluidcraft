@@ -4,15 +4,17 @@ import FluidCraftSolver
 /// The Metal GPU pressure solver for OpenFOAM (`metalAMGPCG` in `libmetalSolvers`), installed into
 /// the user library folder (`FOAM_USER_LIBBIN`) of the OpenFOAM installation a case runs with.
 ///
-/// FluidCraft comes with the plug-in ready-made for the OpenFOAM version it was released with
+/// FluidCraft comes with the plug-in ready-made for the OpenFOAM versions it was released for
 /// (built by Scripts/build-app.sh, in Contents/Frameworks as `libmetalSolvers-<version>-<options>.dylib`),
-/// so that version needs no compiler: the copy is checked with OpenFOAM's `foamHasLibrary` before a
+/// so those versions need no compiler: the copy is checked with OpenFOAM's `foamHasLibrary` before a
 /// run relies on it. Other versions compile it from the source FluidCraft ships, which needs Apple's
 /// command line developer tools.
 public enum MetalSolverPlugin {
-    /// Bump when the plug-in source changes, so installed copies are replaced.
+    /// Bump when the plug-in changes what it does, so installed copies are replaced.
     /// 2: GAMG finishes a GPU solve that does not converge; plans follow mesh changes; asymmetric matrices go to GAMG.
     /// 3: after a pass without progress, a field's passes ask for at least a tenfold reduction.
+    /// (Still 3 with OpenFOAM v2612's solver interface: the source then also compiles for v2612, and
+    /// is unchanged for the versions that had a copy.)
     public static let version = "3"
     public static let solverName = "metalAMGPCG"
     public static let libraryName = "metalSolvers"
@@ -71,6 +73,9 @@ public enum MetalSolverPlugin {
     nonisolated(unsafe) private static var infos: [FoamEnvironment: InstallationInfo] = [:]
     nonisolated(unsafe) private static var failures: [FoamEnvironment: String] = [:]
     private static let lock = NSLock()
+    /// One install at a time. Runs that start together (a sweep's jobs, the tests) each find the
+    /// plug-in missing; the first installs it and the others wait, then find it there.
+    private static let installLock = NSRecursiveLock()
 
     /// Asked of the installation once.
     static func info(_ env: FoamEnvironment) -> InstallationInfo? {
@@ -128,12 +133,28 @@ public enum MetalSolverPlugin {
     /// OpenFOAM version (and it loads), otherwise built from source.
     @discardableResult
     public static func install(_ env: FoamEnvironment, log: (String) -> Void) throws -> URL {
+        installLock.lock(); defer { installLock.unlock() }
         if hasReadyMade(env) {
             do { return try installReadyMade(env, log: log) } catch {
                 log("\(error) Building it from source instead.")
             }
         }
         return try build(env, log: log)
+    }
+
+    /// Put a built plug-in into an installation's user library folder, replacing the copy there in
+    /// one step, so a run that starts meanwhile loads the old copy or the new one, never none. The
+    /// stamp goes first: it is written again once the new copy is known to be good.
+    private static func place(_ built: URL, in userLibDir: URL) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: userLibDir, withIntermediateDirectories: true)
+        let lib = userLibDir.appendingPathComponent("libmetalSolvers.dylib")
+        try? fm.removeItem(at: stamp(userLibDir))
+        // a new file rather than a copy: it carries no quarantine flag from a downloaded app (the
+        // signature is inside the library, so it stays valid)
+        try Data(contentsOf: built).write(to: lib, options: .atomic)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lib.path)
+        return lib
     }
 
     /// Copy the ready-made plug-in into the installation's user library folder and check that this
@@ -144,14 +165,9 @@ public enum MetalSolverPlugin {
         guard let key = info.key, let source = readyMade(forKey: key) else {
             throw SolverError("FluidCraft has no ready-made GPU solver for this OpenFOAM (\(info.key ?? "unknown version")).")
         }
+        installLock.lock(); defer { installLock.unlock() }
         let fm = FileManager.default
-        try fm.createDirectory(at: info.userLibDir, withIntermediateDirectories: true)
-        let lib = info.userLibDir.appendingPathComponent("libmetalSolvers.dylib")
-        // a new file rather than a copy: it carries no quarantine flag from a downloaded app (the
-        // signature is inside the library, so it stays valid)
-        try Data(contentsOf: source).write(to: lib, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lib.path)
-        try? fm.removeItem(at: stamp(info.userLibDir))
+        let lib = try place(source, in: info.userLibDir)
         var output: [String] = []
         let code = FoamProcess(environment: env, caseDirectory: fm.temporaryDirectory, command: "foamHasLibrary",
                                arguments: ["-verbose", "lib" + libraryName], logURL: nil).run { output.append($0) }
@@ -166,18 +182,22 @@ public enum MetalSolverPlugin {
 
     /// Build the plug-in from source (about half a minute): into the installation's user library
     /// folder, or into `outputDirectory` (no stamp; Scripts/build-app.sh makes the ready-made copy
-    /// this way). Built for macOS 15, the oldest macOS FluidCraft runs on.
+    /// this way). Built for macOS 15, the oldest macOS FluidCraft runs on. The library is built in a
+    /// folder of its own and put in place when it is complete, so the copy an installation has stays
+    /// usable during a rebuild.
     @discardableResult
     public static func build(_ env: FoamEnvironment, outputDirectory: URL? = nil, log: (String) -> Void) throws -> URL {
         guard let src = sourceDirectory else { throw SolverError("The GPU solver's source is missing from this copy of FluidCraft.") }
         guard hasCompiler else {
             throw SolverError("Building the GPU solver needs Apple's command line developer tools: run xcode-select --install in Terminal, then try again.")
         }
-        let libDir: URL
-        if let outputDirectory { libDir = outputDirectory } else {
+        var userLib: URL? = nil
+        if outputDirectory == nil {
             guard let d = userLibDir(env) else { throw SolverError("Could not ask OpenFOAM for its user library folder.") }
-            libDir = d
+            userLib = d
         }
+        // installs share the work folder (its log.build is what an error message points to)
+        installLock.lock(); defer { installLock.unlock() }
         let fm = FileManager.default
         let work = outputDirectory == nil
             ? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("FluidCraft/plugins/metalSolvers-\(version)")
@@ -191,25 +211,24 @@ public enum MetalSolverPlugin {
         where item.hasPrefix("darwin") || item.hasPrefix("fcmetal-") || item.hasPrefix("linux") {
             try? fm.removeItem(at: work.appendingPathComponent("Make").appendingPathComponent(item))
         }
+        let builtIn = outputDirectory ?? work.appendingPathComponent("built")
+        try fm.createDirectory(at: builtIn, withIntermediateDirectories: true)
         var buildEnv = env
-        if let outputDirectory {
-            try fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-            buildEnv.variables["FCMETAL_LIBBIN"] = outputDirectory.path    // build.sh installs here instead
-        }
+        buildEnv.variables["FCMETAL_LIBBIN"] = builtIn.path    // build.sh writes the library here
         log("Building the GPU pressure solver for OpenFOAM (once per OpenFOAM installation)…")
         var tail: [String] = []
         let code = FoamProcess(environment: buildEnv, caseDirectory: work, command: "/bin/bash", arguments: ["build.sh"],
                                logURL: work.appendingPathComponent("log.build")).run { line in
             tail.append(line); if tail.count > 12 { tail.removeFirst() }
         }
-        let lib = libDir.appendingPathComponent("libmetalSolvers.dylib")
-        guard code == 0, fm.fileExists(atPath: lib.path) else {
+        let built = builtIn.appendingPathComponent("libmetalSolvers.dylib")
+        guard code == 0, fm.fileExists(atPath: built.path) else {
             throw SolverError("Building the GPU solver failed (\(work.appendingPathComponent("log.build").path)):\n" + tail.joined(separator: "\n"))
         }
-        if outputDirectory == nil {
-            try version.write(to: stamp(libDir), atomically: true, encoding: .utf8)
-            log("GPU pressure solver installed: \(lib.path)")
-        }
+        guard let userLib else { return built }
+        let lib = try place(built, in: userLib)
+        try version.write(to: stamp(userLib), atomically: true, encoding: .utf8)
+        log("GPU pressure solver installed: \(lib.path)")
         return lib
     }
 
@@ -249,6 +268,8 @@ public enum MetalSolverPlugin {
             if mode == .always { log("GPU pressure solver not available (\(why)); using GAMG.") }
             return false
         case .needsBuild:
+            installLock.lock(); defer { installLock.unlock() }
+            if case .ready = status(env) { return true }    // a run that started just before this one installed it
             lock.lock(); let failed = failures[env]; lock.unlock()
             if let failed { if mode == .always { log(failed) }; return false }
             do { try install(env, log: log); return true } catch {

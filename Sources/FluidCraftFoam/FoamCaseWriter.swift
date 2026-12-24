@@ -136,6 +136,14 @@ public enum FoamCaseWriter {
         return w.report
     }
 
+    /// A line for every wallShearStress function object. OpenFOAM v2612 changed what that function
+    /// object writes: only the part of the viscous stress that lies along the wall, where earlier
+    /// versions wrote the whole viscous stress on the wall (its traction). FluidCraft sums the field
+    /// for the viscous part of forces and moments, which on v2612 then differed from OpenFOAM's own
+    /// forces (by 0.17 % of the drag of the Schäfer-Turek cylinder). `wallTraction true` asks v2612
+    /// for what the earlier versions wrote; they ignore the keyword.
+    static let wallTraction = "wallTraction    true;        // the whole viscous stress on the wall, as before v2612"
+
     /// system/fluidcraftPostProcess: the post-processing function objects, run by
     /// `<solver> -postProcess -latestTime -dict system/fluidcraftPostProcess`.
     public static func postProcessDictionary(_ s: CaseSetup, usesPrgh: Bool? = nil, thermal: Bool? = nil) -> String {
@@ -154,6 +162,7 @@ public enum FoamCaseWriter {
                        "enstrophy", "streamFunction", "flowType", "writeCellCentres", "writeCellVolumes"].contains(f) ? "fieldFunctionObjects" : "fieldFunctionObjects"
             t += "    \(f)\n    {\n        type            \(f);\n        libs            (\(lib));\n"
             if f == "turbulenceFields" { t += "        fields          (k epsilon omega nut);\n" }
+            if f == "wallShearStress" { t += "        \(FoamCaseWriter.wallTraction)\n" }
             t += "    }\n"
         }
         for l in pp.lineSamples where l.start.count == 3 && l.end.count == 3 {
@@ -2107,6 +2116,7 @@ final class Writer {
                     type            wallShearStress;
                     libs            (fieldFunctionObjects);
                     patches         (\(walls.joined(separator: " ")));
+                    \(FoamCaseWriter.wallTraction)
                     executeControl  writeTime;   // only read at the end: computing it every step cost ~8 %
                     writeControl    writeTime;
                     log             false;

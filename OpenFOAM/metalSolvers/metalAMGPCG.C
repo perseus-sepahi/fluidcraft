@@ -181,8 +181,14 @@ Foam::metalAMGPCG::metalAMGPCG
 (
     const word& fieldName,
     const lduMatrix& matrix,
+#ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+    const scalarField& interfaceBouCoeffsData,
+    const scalarField& interfaceIntCoeffsData,
+    const labelUList& coeffsOffsets,
+#else
     const FieldField<Field, scalar>& interfaceBouCoeffs,
     const FieldField<Field, scalar>& interfaceIntCoeffs,
+#endif
     const lduInterfaceFieldPtrsList& interfaces,
     const dictionary& solverControls
 )
@@ -191,12 +197,33 @@ Foam::metalAMGPCG::metalAMGPCG
     (
         fieldName,
         matrix,
+    #ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+        interfaceBouCoeffsData,
+        interfaceIntCoeffsData,
+        coeffsOffsets,
+    #else
         interfaceBouCoeffs,
         interfaceIntCoeffs,
+    #endif
         interfaces,
         solverControls
     )
 {}
+
+
+void Foam::metalAMGPCG::multiply
+(
+    scalarField& result,
+    const scalarField& psi,
+    const direction cmpt
+) const
+{
+#ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+    matrix_.Amul(result, psi, interfaceBouCoeffsData_, coeffsOffsets_, interfaces_, cmpt);
+#else
+    matrix_.Amul(result, psi, interfaceBouCoeffs_, interfaces_, cmpt);
+#endif
+}
 
 
 Foam::solverPerformance Foam::metalAMGPCG::fallback
@@ -219,7 +246,13 @@ Foam::solverPerformance Foam::metalAMGPCG::fallback
     if (relTol >= 0) d.set("relTol", relTol);
     autoPtr<lduMatrix::solver> s = lduMatrix::solver::New
     (
-        fieldName_, matrix_, interfaceBouCoeffs_, interfaceIntCoeffs_, interfaces_, d
+        fieldName_, matrix_,
+    #ifdef FCMETAL_FLAT_INTERFACE_COEFFS
+        interfaceBouCoeffsData_, interfaceIntCoeffsData_, coeffsOffsets_,
+    #else
+        interfaceBouCoeffs_, interfaceIntCoeffs_,
+    #endif
+        interfaces_, d
     );
     return s->solve(psi, source, cmpt);
 }
@@ -261,7 +294,7 @@ Foam::solverPerformance Foam::metalAMGPCG::solve
     solverPerformance perf(typeName, fieldName_);
     const label n = psi.size();
     scalarField wA(n), pA(n);
-    matrix_.Amul(wA, psi, interfaceBouCoeffs_, interfaces_, cmpt);
+    multiply(wA, psi, cmpt);
     scalarField rA(source - wA);
     matrix().setResidualField(rA, fieldName_, true);
     const scalar normFactor = this->normFactor(psi, source, wA, pA);
@@ -432,7 +465,7 @@ Foam::solverPerformance Foam::metalAMGPCG::solve
             {
                 if (!interfaces_.set(i)) continue;
                 // OpenFOAM's interface update subtracts coeff * neighbour value: the matrix entry is -coeff
-                for (const scalar v : interfaceBouCoeffs_[i]) c.push_back(-v);
+                for (const scalar v : boundaryCoeffs(i)) c.push_back(-v);
             }
             if (master)
             {
@@ -582,7 +615,7 @@ Foam::solverPerformance Foam::metalAMGPCG::solve
             perf.nIterations() += it;
             if (outer == 0) guess = it;
             const scalar before = perf.finalResidual();
-            matrix_.Amul(wA, psi, interfaceBouCoeffs_, interfaces_, cmpt);
+            multiply(wA, psi, cmpt);
             rA = source - wA;
             perf.finalResidual() = gSumMag(rA, comm)/normFactor;
             tCPU += ms(g1, clk::now());

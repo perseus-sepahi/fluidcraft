@@ -8,6 +8,10 @@
 #                                      the "notary" keychain profile, OpenFOAM for the ready-made GPU
 #                                      solver, and Sparkle's signing key: see Scripts/make-appcast.sh)
 #
+# The GPU pressure solver is built ready-made for every OpenFOAM found on this Mac, and a release
+# must have a copy for each version in FLUIDCRAFT_READY_MADE (default below). An OpenFOAM .app kept
+# outside /Applications is found when FLUIDCRAFT_OPENFOAM is its path.
+#
 # Settings a test of updates overrides: FLUIDCRAFT_VERSION, FLUIDCRAFT_BUILD, FLUIDCRAFT_BUNDLE_ID,
 # FLUIDCRAFT_FEED_URL, FLUIDCRAFT_SPARKLE_PUBLIC_KEY, FLUIDCRAFT_APP (where to build the app) and
 # FLUIDCRAFT_SIGN_ID (sign a non-release build with this identity instead of ad hoc).
@@ -21,6 +25,9 @@ cd "$ROOT"
 VERSION="${FLUIDCRAFT_VERSION:-1.4}"
 BUILD="${FLUIDCRAFT_BUILD:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
 BUNDLE_ID="${FLUIDCRAFT_BUNDLE_ID:-com.williamsepahi.fluidcraft}"
+# OpenFOAM versions a release carries the GPU pressure solver ready-made for: the one before and the
+# one after OpenFOAM v2612 changed the interface of its linear solvers
+READY_MADE="${FLUIDCRAFT_READY_MADE:-v2606 v2612}"
 SIGN_ID="Developer ID Application: MOHAMMADREZA SEPAHI (ZY74XX7D42)"
 # Updates: the feed lists the latest release (its appcast.xml asset); the public key checks updates.
 FEED_URL="${FLUIDCRAFT_FEED_URL:-https://github.com/perseus-sepahi/fluidcraft/releases/latest/download/appcast.xml}"
@@ -70,15 +77,20 @@ rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/FluidCraft"
 cp "$ROOT/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle.txt"
 
-echo "==> GPU pressure solver, ready-made for the OpenFOAM on this Mac"
-if "$BIN/fluidcraft-cli" foam gpu-plugin --output "$APP/Contents/Frameworks"; then
-    :
-elif [ "$MODE" = "release" ]; then
-    echo "error: a release includes the GPU solver ready-made, which needs OpenFOAM on this Mac" >&2
-    exit 1
-else
-    echo "    (no OpenFOAM here: FluidCraft builds the GPU solver on users' Macs instead)"
-fi
+echo "==> GPU pressure solver, ready-made for the OpenFOAM versions on this Mac"
+"$BIN/fluidcraft-cli" foam gpu-plugin --output "$APP/Contents/Frameworks" \
+    || echo "    (no OpenFOAM here: FluidCraft builds the GPU solver on users' Macs instead)"
+for v in $READY_MADE; do
+    if compgen -G "$APP/Contents/Frameworks/libmetalSolvers-$v-*.dylib" >/dev/null; then
+        continue
+    elif [ "$MODE" = "release" ]; then
+        echo "error: a release includes the GPU solver ready-made for OpenFOAM $v, which has to be on this Mac" >&2
+        echo "       (in /Applications, or FLUIDCRAFT_OPENFOAM=<its .app>; FLUIDCRAFT_READY_MADE lists the versions)" >&2
+        exit 1
+    else
+        echo "    (no OpenFOAM $v here: FluidCraft builds the GPU solver for it on users' Macs instead)"
+    fi
+done
 
 UPDATE_KEYS=""
 if [ -n "$ED_KEY" ]; then

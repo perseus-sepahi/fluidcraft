@@ -84,6 +84,50 @@ import Foundation
         #expect(MetalSolverPlugin.status(env) == .needsBuild)
     }
 
+    /// Runs that start together on an installation without the plug-in install it once, and the
+    /// library a run may already have chosen stays in place while it is rebuilt. (Each used to build
+    /// into the same folder, and a build began by deleting the installed library, so a run could
+    /// start without it: "Unknown symmetric matrix solver type metalAMGPCG".)
+    @Test(.enabled(if: hasOpenFOAM && env != nil)) func runsStartingTogetherInstallOnce() throws {
+        let env = try ensureBuilt()
+        let fm = FileManager.default
+        let user = try #require(MetalSolverPlugin.userLibDir(env))
+        let lib = user.appendingPathComponent("libmetalSolvers.dylib")
+        let saved = MetalSolverPlugin.readyMadeDirectory
+        defer { MetalSolverPlugin.readyMadeDirectory = saved }
+        MetalSolverPlugin.readyMadeDirectory = nil          // so the install is a build, the slow kind
+        try? fm.removeItem(at: MetalSolverPlugin.stamp(user))   // as if it had never been installed
+        #expect(MetalSolverPlugin.status(env) == .needsBuild)
+
+        var s = CaseSetup()
+        s.openfoam.gpuPressureSolver = .always
+        let lock = NSLock()
+        nonisolated(unsafe) var messages: [String] = [], used: [Bool] = [], missing = 0, finished = false
+        let watcher = Thread {
+            while true {
+                lock.lock(); let done = finished; lock.unlock()
+                if done { break }
+                if !fm.fileExists(atPath: lib.path) { lock.lock(); missing += 1; lock.unlock() }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        watcher.start()
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            let use = MetalSolverPlugin.shouldUse(s, application: .pimpleFoam, environment: env) { m in
+                lock.lock(); messages.append(m); lock.unlock()
+            }
+            lock.lock(); used.append(use); lock.unlock()
+        }
+        lock.lock(); finished = true; lock.unlock()
+        while !watcher.isFinished { Thread.sleep(forTimeInterval: 0.01) }
+
+        #expect(used == [true, true, true, true], "\(messages)")
+        // one build here, or none when a test of another suite got there first
+        #expect(messages.filter { $0.hasPrefix("Building the GPU pressure solver") }.count <= 1, "\(messages)")
+        #expect(missing == 0, "the installed library was missing \(missing) times during the install")
+        guard case .ready = MetalSolverPlugin.status(env) else { Issue.record("not ready"); return }
+    }
+
     @Test(.enabled(if: hasOpenFOAM && env != nil)) func sameAnswerAsGAMG() throws {
         _ = try ensureBuilt()
         let (cpu, cpuLog) = try cavity(.never)
