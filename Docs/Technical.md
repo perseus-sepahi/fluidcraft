@@ -388,6 +388,145 @@ The same profiling found that the wall shear stress and y⁺ were computed on ev
 only at write time (`executeControl writeTime`), with identical results to within the
 run-to-run variation of parallel runs.
 
+### Prototype: the whole solver on the GPU
+
+`Sources/FluidCraftGPU`, `fluidcraft-cli gpu-flow`, built 23 to 24 December 2026 to measure what a
+solver that runs entirely on the Mac's GPU could gain over OpenFOAM. It is not used by the app.
+
+**What it solves.** Steady, incompressible flow on any FluidCraft mesh (cells of any shape, face by
+face), laminar or with the k-ω SST model, with fixed-velocity walls and inlets, fixed-pressure
+outlets and slip planes. `gpu-flow foam <case>` reads a case FluidCraft wrote for OpenFOAM: its
+mesh, viscosity, starting fields, and per-face inlet values. The method is simpleFoam's:
+- SIMPLE or SIMPLEC on collocated cells with Rhie–Chow face fluxes;
+- convection upwind in OpenFOAM's bounded form, corrected to linear-upwind;
+- the velocity gradient by Green–Gauss, optionally limited per cell (`cellLimited Gauss linear 1`);
+- diffusion with its non-orthogonal part and the transposed-gradient part of the stress;
+- k-ω SST as in OpenFOAM's kOmegaSST (Menter 2003), with Spalding's wall function for the eddy
+  viscosity and OpenFOAM's omegaWallFunction (ω held in the cells at a wall, production from the
+  wall function there).
+
+Each iteration makes 6 Jacobi sweeps on the momentum equation, 6 conjugate-gradient iterations on
+the pressure correction preconditioned by a multigrid V-cycle (cells paired along their strongest
+coupling, twice per level; 2 weighted Jacobi sweeps; coarse correction scaled by 1.5, as in the
+OpenFOAM plug-in), and with turbulence 16 Jacobi sweeps on each of ω and k.
+
+**On the GPU.** Every operator is a Metal kernel written as a gather: a thread writes only its own
+cell or face, so nothing needs colouring or atomics. Sums for the conjugate gradients stay on the
+GPU, and iterations are queued back to back with nothing read back in between; the residuals are
+looked at every 20 iterations. Arithmetic and storage are 32-bit, as Apple GPUs have no 64-bit.
+One trap: Metal's `tanh` of a large number is NaN (the blending functions of k-ω SST pass it up to
+10⁴), so its argument is clamped.
+
+**Double precision from the CPU.** In 32-bit the residuals stop falling near 10⁻⁷. Once they pass
+10⁻⁴ (or stop falling), the CPU takes the flow over in double, and from then on:
+1. the CPU computes the residuals of its state in double, on all cores, in one pass;
+2. the GPU runs 40 SIMPLE iterations in 32-bit on the *correction* to that state. The kernels are
+   the same ones: the boundary values are zero, the double residuals are the sources, and the
+   momentum kernel adds the momentum carried by the change of the face fluxes, so the iterations
+   are SIMPLE itself written for the correction (a limited gradient takes the limiter of the flow
+   being corrected);
+3. the CPU adds the correction to its state in double.
+
+A correction is small, so its 32-bit error is small against the flow, and the residuals keep
+falling at the rate of an all-double solver. The CPU's share of the time is a few per cent. With
+turbulence a cycle is 10 iterations with the eddy viscosity frozen, followed by 10 passes of the
+turbulence model on the GPU; k and ω themselves stay in 32-bit.
+
+**Checks** (`GPUFlowTests`, 15 tests, no OpenFOAM needed; `FlowCPU` is the same method in double on
+the CPU cores):
+
+| Check | Result |
+|---|---|
+| Cavity Re = 100, 64² cells | centreline u within 0.0042 of Ghia et al. 1982 (CPU double, and GPU with the coupling) |
+| Channel, 48 × 24 cells | developed profile within 0.02 of the parabola and pressure gradient within 2 % (the tests' limits), inflow = outflow |
+| The same channel on a mesh slanted by 20° | the same parabola within 0.03 (the limit) |
+| Diffusion of u = x·y on a slanted mesh | zero to round-off with the non-orthogonal term, plainly not zero without it |
+| Limited gradient of a step | no face value beyond the neighbouring cells' |
+| SIMPLEC (0.9 / 1) against SIMPLE | the same flow as SIMPLE at the same velocity relaxation, in fewer iterations than SIMPLE at 0.7 / 0.3 |
+| Cavity 32², GPU alone (32-bit) | stops at residuals of 3·10⁻⁷; velocity within 2·10⁻⁶ of the double solution |
+| Cavity 32², GPU with the coupling | residuals 10⁻¹⁰ in 820 iterations (CPU double: 800); velocity within 3·10⁻⁹ |
+| 3D cavity 40³, GPU with the coupling | residuals fall to 2·10⁻¹⁶ |
+| Turbulent channel, Re = 10⁵, 600 × 20 cells | skin friction 0.00405, against 0.00411 from Dean's correlation (−1.3 %); the GPU's flow within 10⁻⁴ of the CPU's |
+| The same, GPU with the coupling | momentum and continuity residuals below a third of what 32-bit alone reaches |
+
+Two things these tests found. The converged flow depends a little on the velocity relaxation
+factor, because that factor enters the Rhie–Chow fluxes (as in OpenFOAM's steady solvers): 0.7
+against 0.9 moves the cavity's velocities by 2·10⁻³ on average on 24² cells and less on 48². And
+the damping of the velocity normal to a slip (or 2D) plane has to go on the diagonal: left
+explicit, the out-of-plane velocity grew on every mesh whose coordinates are not exact in binary
+(24 or 48 cells a side, not 32 or 64, where it stays exactly zero).
+
+**Laminar, against OpenFOAM** (`Scripts/gpu-flow-benchmark.sh 3d 64 1 6 18`; M5 Max, OpenFOAM v2606,
+23 December 2026). The same lid-driven cavity at Re = 1000 on the same mesh, simpleFoam with the
+same relaxation (U 0.7, p 0.3), linear-upwind, symGaussSeidel on U to 0.1 and GAMG on p to 0.02.
+Milliseconds per iteration over the first 120 (OpenFOAM) or 200 (GPU) iterations:
+
+| Mesh | Cells | OpenFOAM, 1 rank | 6 ranks | 18 ranks | GPU, 32-bit | GPU against 18 ranks |
+|---|---|---|---|---|---|---|
+| 2D, 256² | 65,536 | 30.6 | 12.7 | 7.2 | 2.0 | 3.6× |
+| 2D, 512² | 262,144 | 123 | 124 | 53 | 4.2 | (see below) |
+| 3D, 64³ | 262,144 | 156 | 36.0 | 22.3 | 4.8 | 4.7× |
+| 3D, 100³ | 1,000,000 | 584 | 139 | 94 | 16.1 | 5.9× |
+
+In 2D OpenFOAM's multigrid needed 16 to 60 cycles per pressure solve in parallel against 5 to 6 on
+one rank, so its parallel 2D times say more about that set-up than about the hardware; in 3D it
+needed 3 to 4 cycles at every rank count. On a mesh of 4,096 cells the GPU gains nothing: 1.4 ms
+per iteration against 1.8 ms for OpenFOAM on one rank, as the time goes into starting some 300
+kernels per iteration.
+
+An iteration of one solver is worth about as much as one of the other. Iterations until the
+velocity is within 10⁻⁴ of each solver's own final flow: 4,400 (OpenFOAM) and 4,800 (GPU) on the 2D
+128² cavity, 500 and 550 on 40³, 1,080 and 1,170 on 64³: the GPU solver needs 8 to 10 % more.
+
+Time to the same accuracy, the GPU with the coupling against OpenFOAM on 18 ranks:
+- **64³:** within 10⁻⁴ of the final flow in 5.8 s (GPU) against 24 to 29 s (OpenFOAM: 22.3 ms per
+  iteration in the timing run, 27 ms in the run that also wrote its fields as text).
+- **100³:** both were within about 4·10⁻³ of the final flow after 1,500 iterations, which took
+  24 s (GPU) and 173 s (OpenFOAM, text field writes included; 92 ms per iteration over its first
+  200 iterations, 118 ms over all 2,000, as its pressure solves needed more cycles later on).
+  Converged to residuals of 10⁻⁹, the GPU run took 4,040 iterations and 65.5 s, 1.7 s of it in the
+  CPU's 89 double-precision passes.
+
+**Turbulent, on a real mesh, against OpenFOAM** (`Scripts/gpu-flow-benchmark.sh pipe`; 24 December
+2026). The turbulent-pipe tutorial exactly as FluidCraft writes it for OpenFOAM: 393,774 cells
+(Gmsh tetrahedra with snappyHexMesh prism layers), Re = 20,000, k-ω SST with Spalding and ω wall
+functions, SIMPLEC (U 0.9, p 1, k and ω 0.8), limited gradients. The GPU solver read that case
+folder and started from the same fields.
+
+| | OpenFOAM, 18 ranks | GPU, 32-bit | Difference |
+|---|---|---|---|
+| Pressure at the inlet (m²/s²) | 0.148784 | 0.148790 | +0.004 % |
+| Mean wall shear stress (m²/s²) | 0.00302003 | 0.00301992 | −0.004 % |
+| Largest speed (m/s) | 1.21424 | 1.21416 | −0.007 % |
+| Velocity, cell by cell | | | 5·10⁻⁵ of the largest speed on average, 1.3·10⁻³ at most |
+
+| Milliseconds per iteration | 1 rank | 6 ranks | 18 ranks | GPU, 32-bit |
+|---|---|---|---|---|
+| | 407 | 94.8 | 73.6 | 6.9 |
+
+Both converge at the same rate: the velocity was within 10⁻³ of each solver's final flow after
+about 200 iterations (OpenFOAM) and 225 (GPU), and within 3·10⁻⁴ after about 300 of either. That
+is 15 s and 22 s for OpenFOAM on 18 ranks, 1.5 s and 2.0 s for the GPU: about 10 times sooner.
+The GPU's 1.2 s of set-up (wall distance, multigrid grouping, compiling the kernels) is not in
+those times, and nor is OpenFOAM's start-up and decomposition. The same method on the 18 CPU cores
+in double (`--mode cpu`) takes 55 ms per iteration.
+
+Neither solver's residuals fall far on this mesh: OpenFOAM's level off near 3·10⁻⁶ (U) and 3·10⁻⁵
+(p) after 250 iterations and never meet its residualControl, and the prototype's level off near
+10⁻⁵ in double as in 32-bit. The gradient limiter does that, not precision. Without the limiter,
+32-bit alone stops at residuals of 10⁻⁷ and the coupling takes momentum and continuity to 10⁻⁹
+(k and ω stay near 10⁻⁷, being 32-bit), with the same inlet pressure to 4·10⁻⁵.
+
+**What this does and does not show.** On these cases a whole solver on the GPU is 4 to 7 times
+faster than OpenFOAM on every core of the same Mac for laminar flow on hexahedra, and about 10
+times for a turbulent pipe on a real mesh, where moving only the pressure solve gave nothing for
+steady runs; and it gives OpenFOAM's answer to four digits. That is two kinds of case on one Mac.
+Not measured: heat transfer, transient runs, compressible flow, other turbulence models, meshes
+with poor cells, external flows with large meshes, other Macs. Known weaknesses: the momentum
+and turbulence sweeps are plain Jacobi; the GPU does a fixed amount of work per iteration, where
+OpenFOAM does less as it converges; k and ω are not part of the double-precision coupling; the
+wall distance and the multigrid grouping are computed on the CPU (1.2 s for the pipe).
+
 ## Analysis tools: time, reports, comparisons, modes, noise, mesh checks
 
 Each one configures or runs OpenFOAM's own utilities where OpenFOAM has them (DMD, Curle,
@@ -512,6 +651,8 @@ fluidcraft-cli export result.fluidcraft --foam ./foamCase
 fluidcraft-cli mesh-cad part.stl --unit mm --internal --bl-first 1e-4 --bl-layers 8        # STL/OBJ/PLY/OFF/3MF through Gmsh
 fluidcraft-cli foam detect                                                             # OpenFOAM installations
 fluidcraft-cli foam gpu-plugin --output dir                                            # the GPU solver ready-made for each installation
+fluidcraft-cli gpu-flow cavity3d --n 64 --re 1000 --mode hybrid --tol 1e-9            # prototype: the whole solver on the GPU
+fluidcraft-cli gpu-flow foam ~/FluidCraft/run1 --mode gpu32 --compare-foam 400        # … on a case FluidCraft wrote, against OpenFOAM's result
 fluidcraft-cli foam mesh body.step --unit mm --levels 3,5 --layers 5 --cores 8 --save body.fluidcraft   # snappyHexMesh
 fluidcraft-cli run body.fluidcraft --turbulence kOmegaSST --cores 8 --iterations 1000 --save result.fluidcraft
 fluidcraft-cli samples                                                                 # build the CAD samples as STEP in ~/FluidCraft/samples
@@ -578,6 +719,8 @@ Sources/FluidCraftFoam     OpenFOAM: discovery, case writer, staged runner, log 
                        Python post-processing, DMD and noise, run comparison, sweeps and grid convergence,
                        surface check
 Sources/FluidCraftLive     live preview: lattice Boltzmann solver on the Metal GPU, filled from the open case
+Sources/FluidCraftGPU      prototype: a whole flow solver on the Metal GPU (laminar and k-ω SST) with double precision
+                       from the CPU, its CPU reference, the pressure multigrid, small test meshes (not used by the app)
 OpenFOAM/metalSolvers      GPU pressure solver for OpenFOAM (metalAMGPCG): OpenFOAM C++ solver + Objective-C++ Metal bridge,
                        built with wmake (build.sh): ready-made into the app, or on the user's Mac
 Sources/FluidCraftApp      SwiftUI app and Metal renderer; undo and redo (WorkspaceUndo, over EditHistory in

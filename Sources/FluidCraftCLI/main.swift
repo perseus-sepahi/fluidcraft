@@ -1,5 +1,6 @@
 import Foundation
 import FluidCraftMesh
+import FluidCraftGPU
 import FluidCraftSolver
 import FluidCraftPost
 import FluidCraftFoam
@@ -31,6 +32,9 @@ guard let cmd = args.first else {
       post-script --case <OpenFOAM case> --script <file.py> [--time t]   Python post-processing (fluidcraft_post)
       post-script <case.fluidcraft> [--name script] [--trust-case-content]   run the scripts saved in a case
       pinn <tutorial id | case.fluidcraft> [options]
+      gpu-flow cavity|cavity3d|channel|channel-turbulent [--n 64] [--re 100] [--mode hybrid|gpu32|cpu] [--tol 1e-8] [--compare]
+      gpu-flow foam <OpenFOAM case> [--mode …] [--compare-foam <time>]   a case FluidCraft wrote (laminar or k-omega SST)
+                prototype: the whole flow solver on the Metal GPU, with double precision from the CPU
 
     Tutorials: \(TutorialCatalog.all.map(\.id).joined(separator: ", "))
     """)
@@ -375,6 +379,8 @@ case "samples":
         do { let u = try sm.export(to: dir); print("\(sm.rawValue): \(u.path) — \(sm.title)") }
         catch { print("\(sm.rawValue): \(error)") }
     }
+case "gpu-flow":
+    do { try gpuFlowCommand() } catch { fail("\(error)") }
 case "foam":
     try foamCommand()
 case "export":
@@ -570,4 +576,247 @@ func validatePipe(cores: Int) throws {
     for (name, f) in Benchmarks.pipeFrictionCorrelations(re: re) {
         print(String(format: "  %-36@ %.5f   (dp/dx %+.2f%%, shear %+.2f%%)", name as NSString, f, 100 * (fr.fromPressure - f) / f, 100 * (fr.fromShear - f) / f))
     }
+}
+
+/// The prototype GPU flow solver on a small built-in case, or on an OpenFOAM case FluidCraft wrote:
+///   fluidcraft-cli gpu-flow cavity|cavity3d|channel|channel-turbulent [--n 64] [--re 100]
+///   fluidcraft-cli gpu-flow foam <case folder> [--laminar] [--nu v] [--compare-foam <time>] [--foam-history]
+///       [--mode cpu|gpu32|hybrid] [--tol 1e-8] [--max-iter 20000] [--threads 6] [--simplec | --simple] [--upwind]
+///       [--limiter | --no-limiter] [--sweeps 6] [--turb-sweeps 16] [--p-iter 6] [--shear 0.3] [--compare]
+///       [--checkpoints 500,1000] [--history] [--debug-compare 3]
+func gpuFlowCommand() throws {
+    let name = args.count > 1 ? args[1] : "cavity"
+    let n = Int(option("--n", "64")) ?? 64, re = Double(option("--re", "100")) ?? 100
+    let tol = Double(option("--tol", "1e-8")) ?? 1e-8, maxIter = Int(option("--max-iter", "20000")) ?? 20000
+    let mode = option("--mode", "hybrid"), shear = Double(option("--shear", "0")) ?? 0
+    let threads = Int(option("--threads", "0")).flatMap { $0 > 0 ? $0 : nil }
+    var o = args.contains("--simplec") ? FlowOptions.simplec : FlowOptions()
+    let every = Int(option("--check-every", "20")) ?? 20
+    if args.contains("--upwind") { o.linearUpwind = false }
+    if let v = Int(option("--sweeps", "")) { o.momentumSweeps = v }
+    if let v = Int(option("--p-iter", "")) { o.pressureIterations = v }
+    if let v = Double(option("--p-tol", "")) { o.pressureTolerance = v }
+    if let v = Double(option("--alpha-u", "")) { o.alphaU = v }
+    if let v = Double(option("--alpha-p", "")) { o.alphaP = v }
+    let c: FlowCase
+    var foamCase: URL?
+    switch name {
+    case "cavity": c = try FlowCases.cavity(n: n, reynolds: re, shear: shear)
+    case "cavity3d": c = try FlowCases.cavity(n: n, reynolds: re, threeD: true, shear: shear)
+    case "channel": c = try FlowCases.channel(n: n, reynolds: re, shear: shear)
+    case "channel-turbulent":
+        c = try FlowCases.turbulentChannel(n: n, reynolds: re)
+        if !args.contains("--simple") { let keep = o; o = FlowOptions.simplec; o.linearUpwind = keep.linearUpwind }
+        o.limitedGradient = !args.contains("--no-limiter")
+    case "foam":
+        // an OpenFOAM case as FluidCraft writes it: its mesh, viscosity, starting fields and conditions
+        guard args.count > 2 else { fail("gpu-flow foam <OpenFOAM case folder>") }
+        let dir = URL(fileURLWithPath: args[2])
+        foamCase = dir
+        c = try flowCase(fromFoam: dir, laminar: args.contains("--laminar"), nu: Double(option("--nu", "")))
+        if !args.contains("--simple") { o = FlowOptions.simplec }
+        o.limitedGradient = !args.contains("--no-limiter")
+        if args.contains("--upwind") { o.linearUpwind = false }
+        if let v = Int(option("--sweeps", "")) { o.momentumSweeps = v }
+        if let v = Int(option("--p-iter", "")) { o.pressureIterations = v }
+        if let v = Double(option("--p-tol", "")) { o.pressureTolerance = v }
+        if let v = Double(option("--alpha-u", "")) { o.alphaU = v }
+        if let v = Double(option("--alpha-p", "")) { o.alphaP = v }
+    default: fail("gpu-flow: unknown case \(name) (cavity, cavity3d, channel, channel-turbulent, foam <case folder>)")
+    }
+    if args.contains("--limiter") { o.limitedGradient = true }
+    if args.contains("--no-multigrid") { o.multigrid = false }
+    if let v = Int(option("--turb-sweeps", "")) { o.turbulenceSweeps = v }
+    if let v = Double(option("--alpha-turb", "")) { o.alphaTurbulence = v }
+    if foamCase != nil { print("\(c.mesh.nCells) cells, \(c.turbulence == nil ? "laminar" : "k-omega SST"), nu \(c.nu), mode \(mode), tolerance \(tol)") }
+    else { print("\(name): \(c.mesh.nCells) cells, Re \(re), mode \(mode), tolerance \(tol)") }
+    var U: [Vec3] = [], p: [Double] = []
+    if let dir = foamCase, args.contains("--foam-history") {
+        // how far OpenFOAM's own velocity at each written time is from its last one
+        let times = FoamTimes.list(dir).filter { $0.value > 0 }
+        guard let last = times.last, let final = try FoamFieldReader.read(url: dir.appendingPathComponent(last.name + "/U")).internalField?.vectors(count: c.mesh.nCells) else { fail("no written times in \(dir.path)") }
+        let scale = final.map { norm($0) }.max() ?? 1
+        var out: [String] = []
+        for t in times.dropLast() {
+            guard let u = try FoamFieldReader.read(url: dir.appendingPathComponent(t.name + "/U")).internalField?.vectors(count: c.mesh.nCells) else { continue }
+            out.append(String(format: "%@: %.1e", t.name, zip(u, final).map { norm($0 - $1) }.max()! / scale))
+        }
+        print("OpenFOAM: largest velocity difference from its flow at \(last.name), at iteration: " + out.joined(separator: "; "))
+        return
+    }
+    if let steps = Int(option("--debug-compare", "")) {
+        // the GPU against the CPU, iteration by iteration: where do they part?
+        let a = FlowCPU(c, options: o, threads: threads), g = try FlowGPU(c, options: o)
+        func worst(_ x: [Double], _ y: [Double]) -> String {
+            var d = 0.0, s = 0.0, at = -1, bad = 0
+            for i in 0..<x.count { if !y[i].isFinite { bad += 1; continue }; let e = abs(x[i] - y[i]); if e > d { d = e; at = i }; s = max(s, abs(x[i])) }
+            return String(format: "%.1e%@", d / max(s, 1e-300), bad > 0 ? " (\(bad) not finite)" : (d / max(s, 1e-300) > 1e-3 ? " @\(at)" : ""))
+        }
+        for k in 0...steps {
+            if k > 0 { a.iterate(); g.iterate(1) }
+            print("  \(k): U " + worst(a.velocity.flatMap { [$0.x, $0.y, $0.z] }, g.velocity.flatMap { [$0.x, $0.y, $0.z] }) + "  p " + worst(a.pressure, g.pressure)
+                  + (c.turbulence == nil ? "" : "  k " + worst(a.turbulentEnergy, g.turbulentEnergy) + "  omega " + worst(a.specificDissipation, g.specificDissipation)
+                     + "  nut " + worst(a.turbulentViscosity, g.turbulentViscosity)))
+        }
+        return
+    }
+    let t0 = Date()
+    if mode == "cpu" {
+        let s = FlowCPU(c, options: o, threads: threads)
+        let setup = Date().timeIntervalSince(t0), t1 = Date()
+        var it = 0
+        if args.contains("--history") {
+            while it < maxIter {
+                it += s.solve(tolerance: tol, maxIterations: min(every, maxIter - it), checkEvery: every)
+                let r = s.residuals()
+                print(String(format: "  %6d  U %.3e  mass %.3e  k %.3e  omega %.3e", it, r.momentum, r.continuity, r.k, r.omega))
+                if r.worst < tol || !r.worst.isFinite { break }
+            }
+        } else { it = s.solve(tolerance: tol, maxIterations: maxIter, checkEvery: every) }
+        let dt = Date().timeIntervalSince(t1), r = s.residuals()
+        print(String(format: "CPU double, %d threads: %d iterations in %.3f s (%.3f ms each; set-up %.1f s), residuals %.2e / %.2e, %.1f pressure iterations each",
+                     s.threads, it, dt, 1000 * dt / Double(max(it, 1)), setup, r.momentum, r.continuity, Double(s.pressureIterationsUsed) / Double(max(it, 1))))
+        if c.turbulence != nil { print(String(format: "  k and omega residuals %.2e / %.2e", r.k, r.omega)) }
+        U = s.velocity; p = s.pressure
+        if let dir = foamCase { reportFoamComparison(c, dir, U: U, p: p, wallShear: s.wallShear, nut: s.turbulentViscosity) }
+    } else {
+        let s = try FlowGPU(c, options: o)
+        let setup = Date().timeIntervalSince(t0), t1 = Date()
+        let precision: FlowPrecision = mode == "gpu32" ? .gpu32 : .hybrid
+        let cycle = Int(option("--cycle", "40")) ?? 40, below = Double(option("--couple-below", "1e-4")) ?? 1e-4
+        // --checkpoints 500,1000,…: keep the velocity at those iterations, to show how far each was from the final flow
+        var snapshots: [(Int, [Vec3])] = []
+        for k in option("--checkpoints", "").split(separator: ",").compactMap({ Int($0) }) where k > s.iterations && k < maxIter {
+            _ = try s.solve(tolerance: 0, maxIterations: k - s.iterations, precision: precision, cycle: cycle, coupleBelow: below, threads: threads)
+            snapshots.append((s.iterations, s.velocity))
+        }
+        var rep = try s.solve(tolerance: tol, maxIterations: maxIter - s.iterations, precision: precision, cycle: cycle, coupleBelow: below, threads: threads)
+        rep.iterations = s.iterations
+        rep.seconds = Date().timeIntervalSince(t1)
+        if rep.switchedAt == nil, s.cpu != nil { rep.switchedAt = 0 }
+        rep.cpuEvaluations = s.cpuEvaluations; rep.cpuSeconds = s.cpuSeconds
+        print(String(format: "GPU %@ (%@): %d iterations in %.3f s (%.3f ms each; set-up %.1f s), residuals %.2e / %.2e, %@",
+                     mode, s.device.name, rep.iterations, rep.seconds, 1000 * rep.seconds / Double(max(rep.iterations, 1)), setup,
+                     rep.residuals.momentum, rep.residuals.continuity, rep.converged ? "converged" : "NOT converged"))
+        if !snapshots.isEmpty {
+            let final = s.velocity
+            let scale = final.map { norm($0) }.max() ?? 1
+            print("  largest velocity difference from the final flow at iteration: " + snapshots.map { k, v in
+                String(format: "%d: %.1e", k, zip(v, final).map { norm($0 - $1) }.max()! / scale)
+            }.joined(separator: "; "))
+        }
+        if let k = rep.switchedAt {
+            print(String(format: "  double-precision coupling%@: %d CPU passes, %.3f s on the CPU", k > 0 ? " from iteration \(k)" : "", rep.cpuEvaluations, rep.cpuSeconds))
+        }
+        if args.contains("--history") {
+            for h in rep.history { print(String(format: "  %6d  U %.3e  mass %.3e  k %.3e  omega %.3e  %@", h.iteration, h.residuals.momentum, h.residuals.continuity, h.residuals.k, h.residuals.omega, h.double ? "double" : "32-bit")) }
+        }
+        U = s.velocity; p = s.pressure
+        if c.turbulence != nil { print(String(format: "  k and omega residuals %.2e / %.2e", rep.residuals.k, rep.residuals.omega)) }
+        if let dir = foamCase { reportFoamComparison(c, dir, U: U, p: p, wallShear: s.wallShear, nut: s.turbulentViscosity) }
+    }
+    if foamCase == nil && c.turbulence == nil {
+        let check = FlowCPU(c, options: o, threads: threads).residuals(ofVelocity: U, pressure: p)
+        print(String(format: "Residuals of the result, recomputed in double: momentum %.2e, continuity %.2e", check.momentum, check.continuity))
+    }
+    if name == "cavity" && re == 100 && shear == 0 { print(String(format: "Largest difference from Ghia et al.: %.4f", FlowCases.ghiaError(c.mesh, velocity: U))) }
+    if name == "channel-turbulent" {
+        // the friction near the end of the channel, from the pressure gradient there: τw = −(dp/dx)·H/2
+        let x0 = 0.7 * c.mesh.bounds.max.x, x1 = 0.9 * c.mesh.bounds.max.x
+        let dp = FlowCases.profile(c.mesh, p, x: x0, atY: [0.5])[0] - FlowCases.profile(c.mesh, p, x: x1, atY: [0.5])[0]
+        let cf = dp / (x1 - x0) * 0.5 / 0.5
+        print(String(format: "Skin friction from the pressure gradient: %.5f; Dean's correlation: %.5f (%+.1f %%)", cf, FlowCases.deanSkinFriction(reynolds: re),
+                     100 * (cf / FlowCases.deanSkinFriction(reynolds: re) - 1)))
+    }
+    if args.contains("--compare") {
+        let ref = FlowCPU(c, options: o, threads: threads)
+        ref.solve(tolerance: min(tol, 1e-11), maxIterations: maxIter * 4, checkEvery: 20)
+        let V = ref.velocity
+        var worst = 0.0, scale = 0.0
+        for i in 0..<V.count { worst = max(worst, norm(U[i] - V[i])); scale = max(scale, norm(V[i])) }
+        print(String(format: "Largest velocity difference from the CPU double solution: %.2e of the largest speed", worst / max(scale, 1e-300)))
+    }
+}
+
+/// A FlowCase from an OpenFOAM case folder as FluidCraft writes it: the mesh in OpenFOAM's own
+/// numbering, ν, the starting fields of 0/, fixed-value patches as inlets (with their per-face
+/// values), wall patches as walls, the rest as outlets at their pressure.
+func flowCase(fromFoam dir: URL, laminar: Bool, nu override: Double?) throws -> FlowCase {
+    let mesh = try FoamMeshReader.read(url: dir, preserveOrder: true)
+    func text(_ path: String) -> String { (try? String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)) ?? "" }
+    func entry(_ key: String, in s: String) -> String? {
+        guard let r = s.range(of: "\\b" + key + "\\s+([^;]+);", options: .regularExpression) else { return nil }
+        return s[r].dropFirst(key.count).dropLast().trimmingCharacters(in: .whitespaces)
+    }
+    let nu = override ?? Double(entry("nu", in: text("constant/transportProperties"))?.split(separator: " ").last ?? "") ?? 1e-3
+    var c = FlowCase(mesh: mesh, nu: nu)
+    let Uf = try FoamFieldReader.read(url: dir.appendingPathComponent("0/U")), pf = try FoamFieldReader.read(url: dir.appendingPathComponent("0/p"))
+    c.initialVelocity = Uf.internalField?.vectors(count: mesh.nCells)
+    c.initialPressure = pf.internalField?.scalars(count: mesh.nCells)
+    let turbulent = !laminar && text("constant/turbulenceProperties").contains("kOmegaSST")
+    var t = TurbulenceCase()
+    let kf = turbulent ? try FoamFieldReader.read(url: dir.appendingPathComponent("0/k")) : nil
+    let wf = turbulent ? try FoamFieldReader.read(url: dir.appendingPathComponent("0/omega")) : nil
+    if let v = kf?.internalField?.scalars(count: 1)?.first { t.initialK = v }
+    if let v = wf?.internalField?.scalars(count: 1)?.first { t.initialOmega = v }
+    for z in mesh.boundaryZones {
+        let type = Uf.patchTypes[z.name] ?? ""
+        if z.kind == .wall || type == "noSlip" {
+            c.boundaries[z.name] = .wall(velocity: Uf.patchValues[z.name]?.vectors(count: 1)?.first ?? .zero)
+        } else if type == "fixedValue" {
+            c.boundaries[z.name] = .inlet(velocity: .zero)
+            c.faceVelocity[z.name] = Uf.patchValues[z.name]?.vectors(count: z.count)
+        } else if type == "empty" || type == "symmetry" || type == "symmetryPlane" || type == "slip" {
+            c.boundaries[z.name] = .slip
+        } else {
+            c.boundaries[z.name] = .outlet(pressure: pf.patchValues[z.name]?.scalars(count: 1)?.first ?? 0)
+        }
+        if let v = kf?.patchValues[z.name]?.scalars(count: z.count) { t.faceK[z.name] = v }
+        if let v = wf?.patchValues[z.name]?.scalars(count: z.count) { t.faceOmega[z.name] = v }
+    }
+    if turbulent { c.turbulence = t }
+    return c
+}
+
+/// Numbers to hold against OpenFOAM's on the same mesh: the pressure the flow needs (the mean
+/// over the inlet faces' cells less the outlets' pressure), the mean wall shear, the largest
+/// speed; and, with --compare-foam <time folder>, the differences from OpenFOAM's fields there.
+func reportFoamComparison(_ c: FlowCase, _ dir: URL, U: [Vec3], p: [Double], wallShear: [Double], nut: [Double]) {
+    let m = c.mesh
+    func summary(_ U: [Vec3], _ p: [Double]) -> (dp: Double, umax: Double) {
+        var sum = 0.0, area = 0.0
+        for z in m.boundaryZones where { if case .inlet = c.boundaries[z.name] ?? .slip { return true } else { return false } }() {
+            for f in z.faceRange { sum += p[Int(m.owner[f])] * m.faceAreaMag[f]; area += m.faceAreaMag[f] }
+        }
+        return (area > 0 ? sum / area : 0, U.map { norm($0) }.max() ?? 0)
+    }
+    var shear = 0.0, wallArea = 0.0
+    for b in 0..<wallShear.count where wallShear[b] > 0 { shear += wallShear[b] * m.faceAreaMag[b + m.nInternalFaces]; wallArea += m.faceAreaMag[b + m.nInternalFaces] }
+    let mine = summary(U, p)
+    print(String(format: "  pressure at the inlet %.6g, mean wall shear %.6g, largest speed %.6g%@", mine.dp, wallArea > 0 ? shear / wallArea : 0, mine.umax,
+                 nut.isEmpty ? "" : String(format: ", largest eddy viscosity %.4g", nut.max() ?? 0)))
+    let time = option("--compare-foam", "")
+    guard !time.isEmpty else { return }
+    do {
+        let t = dir.appendingPathComponent(time)
+        guard let Uo = try FoamFieldReader.read(url: t.appendingPathComponent("U")).internalField?.vectors(count: m.nCells),
+              let po = try FoamFieldReader.read(url: t.appendingPathComponent("p")).internalField?.scalars(count: m.nCells) else { print("  could not read OpenFOAM's fields in \(time)"); return }
+        let ref = summary(Uo, po)
+        var worst = 0.0, mean = 0.0, pMean = 0.0, vol = 0.0
+        for i in 0..<m.nCells {
+            let d = norm(U[i] - Uo[i]), v = m.cellVolumes[i]
+            worst = max(worst, d); mean += d * v; pMean += abs(p[i] - po[i]) * v; vol += v
+        }
+        print(String(format: "  OpenFOAM (%@): pressure at the inlet %.6g, largest speed %.6g", time, ref.dp, ref.umax))
+        print(String(format: "  difference from OpenFOAM: inlet pressure %+.2f %%; velocity: mean %.2e, largest %.2e (of the largest speed); pressure: mean %.2e of the inlet pressure",
+                     100 * (mine.dp - ref.dp) / ref.dp, mean / vol / ref.umax, worst / ref.umax, pMean / vol / abs(ref.dp)))
+        if let ws = try? FoamFieldReader.read(url: t.appendingPathComponent("wallShearStress")) {
+            var s = 0.0, a = 0.0
+            for z in m.boundaryZones where z.kind == .wall {
+                guard let v = ws.patchValues[z.name]?.vectors(count: z.count) else { continue }
+                for (i, f) in z.faceRange.enumerated() { s += norm(v[i]) * m.faceAreaMag[f]; a += m.faceAreaMag[f] }
+            }
+            if a > 0, wallArea > 0 { print(String(format: "  mean wall shear: OpenFOAM %.6g, difference %+.2f %%", s / a, 100 * (shear / wallArea - s / a) / (s / a))) }
+        }
+    } catch { print("  could not read OpenFOAM's fields: \(error)") }
 }

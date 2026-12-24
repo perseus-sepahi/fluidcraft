@@ -33,6 +33,9 @@ let package = Package(
         .target(name: "FluidCraftFoam", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
         // Live preview: a lattice Boltzmann solver on the Metal GPU, filled from the case being set up.
         .target(name: "FluidCraftLive", dependencies: ["FluidCraftMesh", "FluidCraftSolver"], swiftSettings: plain),
+        // Prototype: a whole flow solver on the Metal GPU (32-bit) with double-precision coupling
+        // to the CPU, its CPU reference, and small test meshes. Not used by the app yet.
+        .target(name: "FluidCraftGPU", dependencies: ["FluidCraftMesh"], swiftSettings: numeric),
         .executableTarget(
             name: "FluidCraftApp",
             dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive",
@@ -41,12 +44,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "FluidCraftCLI",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive", "FluidCraftGPU"],
             swiftSettings: plain
         ),
         .testTarget(
             name: "FluidCraftTests",
-            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive"],
+            dependencies: ["FluidCraftMesh", "FluidCraftSolver", "FluidCraftPost", "FluidCraftFoam", "FluidCraftLive", "FluidCraftGPU"],
             resources: [.copy("Fixtures")],
             swiftSettings: plain
         ),
