@@ -1,5 +1,38 @@
 # FluidCraft launch record
 
+## 1.4.1 — 26 December 2026
+
+FluidCraft on OpenFOAM v2612, which `brew install gerlero/openfoam/openfoam` installs since
+19 December 2026. FluidCraft 1.4 ran on it (all 17 validation cases), with two differences that
+1.4.1 removes: v2612 hands a linear solver its coupled-boundary coefficients in a new form, so the
+Metal pressure plug-in did not compile and runs fell back to GAMG; and its `wallShearStress`
+writes only the stress along the wall, which put FluidCraft's viscous forces off OpenFOAM's own
+(Schäfer–Turek C_D 5.568 against 5.578). The plug-in now builds for either interface and the app
+carries it ready-made for v2606 and v2612; cases ask v2612 for the whole stress (`wallTraction
+true`). Also fixed: runs that started together each installed the plug-in, and one could start
+without it. The same tests found two weak checks, left as they are and written down in
+Docs/Technical.md: the heated-channel energy balance (its case never converges; a known issue in
+the tests) and the cylinder-wake validation (varies between identical runs).
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.4.1 (40) | GitHub release `v1.4.1`: `FluidCraft.dmg` and `appcast.xml`; Homebrew `perseus-sepahi/tap/fluidcraft` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.4.1 (tag at 7628959)
+- Built with both OpenFOAM versions on this Mac: v2606 in /Applications and v2612 at
+  `~/OpenFOAM/test/OpenFOAM-v2612.app` (Homebrew's `openfoam@2612` conflicts with the installed
+  `openfoam` cask), found through `FLUIDCRAFT_OPENFOAM=<its path> Scripts/build-app.sh release`.
+  The release script stops if the plug-in for either is missing.
+- Checked before publishing: 173 tests on v2606 and on v2612 (the heat balance as a known issue on
+  v2612); in the app's window on v2612 the Schäfer–Turek tutorial installed the ready-made plug-in,
+  solved pressure on the GPU and reported C_D 5.5777.
+- The first update through Sparkle. Checked after publishing: a test copy marked 1.4 (35) was
+  offered 1.4.1 by FluidCraft › Check for Updates…, installed it and relaunched as the notarized
+  release; the downloaded disk image has the cask's sha256 (e3c094a0…48ad38), the feed is the one
+  built, and `sign_update --verify` accepts the signature.
+- Homebrew tap at 1.4.1 (`brew audit --cask --online` and `brew style` pass); website: the
+  plug-in's line names both OpenFOAM versions.
+
 ## 1.4 — 23 December 2026
 
 A choice of solver: the module General CFD & CAD › Solver: OpenFOAM or GPU, and "Solve with" on Run

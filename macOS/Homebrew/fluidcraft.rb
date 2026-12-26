@@ -1,6 +1,6 @@
 cask "fluidcraft" do
-  version "1.4"
-  sha256 "3eca068fbce11164a731906493065ccd49586be873370b3bdac012fc74fea143"
+  version "1.4.1"
+  sha256 "e3c094a0c7e7e93da705475db77db4fdd5a726aa4ee6ef24a4279b725d48ad38"
 
   url "https://github.com/perseus-sepahi/fluidcraft/releases/download/v#{version}/FluidCraft.dmg"
   name "FluidCraft"
