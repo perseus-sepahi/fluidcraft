@@ -22,7 +22,7 @@ APP="${FLUIDCRAFT_APP:-$ROOT/dist/FluidCraft.app}"
 MODE="${1:-}"
 cd "$ROOT"
 
-VERSION="${FLUIDCRAFT_VERSION:-1.4}"
+VERSION="${FLUIDCRAFT_VERSION:-1.4.1}"
 BUILD="${FLUIDCRAFT_BUILD:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)}"
 BUNDLE_ID="${FLUIDCRAFT_BUNDLE_ID:-com.williamsepahi.fluidcraft}"
 # OpenFOAM versions a release carries the GPU pressure solver ready-made for: the one before and the
