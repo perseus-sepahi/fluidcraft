@@ -100,7 +100,9 @@ extension Workspace {
                 } else {
                     do {
                         initial = try FoamSolve.initialFields(mesh: mesh, setup: s)
-                        let how = initial != nil ? "FluidCraft's standard initialization" : (FoamCaseWriter.runsPotentialFoam(s, app: FoamCaseWriter.resolvedApplication(s), mesh: mesh, initial: nil) ? "uniform values, then potentialFoam" : "uniform values")
+                        let potential = FoamCaseWriter.runsPotentialFoam(s, app: FoamCaseWriter.resolvedApplication(s), mesh: mesh, initial: initial)
+                        let how = initial != nil ? (potential ? "inlet values and patches, then potentialFoam for the velocity (velocity patches are put on its result)" : "FluidCraft's standard initialization")
+                            : (potential ? "uniform values, then potentialFoam" : "uniform values")
                         DispatchQueue.main.async { self.log("Initial fields: \(how).") }
                     } catch {
                         DispatchQueue.main.async { self.log("Initialization failed (\(error)); OpenFOAM starts from uniform fields.", .warning) }

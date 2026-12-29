@@ -101,7 +101,7 @@ from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), never in case files.
 - Cell zones: solid zones (conjugate heat transfer), porous zones (Darcy + inertial), MRF rotating zones, actuator disks, momentum and energy sources (constants or expressions).
 - Boundary types: velocity inlet, mass-flow inlet, pressure inlet/outlet with backflow, outflow, wall (stationary/moving/rotating, no-slip/slip, temperature/heat-flux/convection, roughness), symmetry, pressure far field, atmospheric-boundary-layer inlets.
 - Named expressions (`4*Umax*y*(H-y)/H^2`, functions of x, y, z, t) anywhere a value is entered.
-- Initialization: *standard* (uniform values, expressions of x, y, z, or the values of a boundary zone, plus box/sphere/cylinder patches) is computed by FluidCraft and written as nonuniform `0/` fields, and can be inspected with Initialize before the run; *hybrid* runs OpenFOAM's `potentialFoam` as the first stage (incompressible cases with an inlet).
+- Initialization: *standard* (uniform values, expressions of x, y, z, or the values of a boundary zone, plus box/sphere/cylinder patches) is computed by FluidCraft and written as nonuniform `0/` fields, and can be inspected with Initialize before the run; *hybrid* runs OpenFOAM's `potentialFoam` as the first stage (incompressible cases with an inlet). Patches apply to both: potentialFoam computes the velocity from the boundary conditions alone, so with hybrid initialization the velocity patches are put on its result by a stage of their own (`setExprFields`), before the solver starts.
 - Report definitions (surface averages, integrals, mass flow, volume statistics, forces, drag/lift/moment coefficients, heat transfer rate) become OpenFOAM function objects where OpenFOAM has one, and are evaluated by FluidCraft on the loaded results otherwise.
 
 **OpenFOAM** (ESI OpenFOAM v2xxx; built on Chisel's OpenFOAM driver)
@@ -166,7 +166,7 @@ case writing, the OpenFOAM run and reading the fields back.
 | Flat plate, k-ω SST, Re=5×10⁶ | Cf at x = 0.97 | Kármán–Schoenherr 0.00283 | 0.00266 (−6 %, a known property of SST here) |
 | Flat plate, Spalart–Allmaras | Cf at x = 0.97 | Kármán–Schoenherr 0.00281 | 0.00275 (−2.1 %) |
 | Schäfer–Turek 2D-1 (Gmsh, 35k cells) | C_D / Δp / C_L | 5.57–5.59 / 0.1172–0.1176 / 0.0104–0.0110 | 5.579 / 0.1174 / 0.0085 (see notes) |
-| Cylinder Re=100, O-grid (pimpleFoam, 4 outer correctors) | St / C_D mean / C_L amplitude | 0.164–0.166 / 1.33–1.35 / 0.32–0.34 | 0.1645 / 1.338 / 0.325 |
+| Cylinder Re=100, O-grid (pimpleFoam, 4 outer correctors) | St / C_D mean / C_L amplitude | 0.164–0.166 / 1.33–1.35 / 0.32–0.34 | 0.1647 / 1.341 / 0.325 (15 settled periods from t = 100) |
 | Sod shock tube, 400 cells (rhoCentralFoam, Kurganov) | L1 density error at t = 0.2 | exact Riemann solution | 0.0019 |
 | Mach 2.5, 15° ramp (rhoCentralFoam) | p₂/p₁ | 2.4696 (oblique-shock theory) | 2.4687 |
 | Turbulent pipe Re=20 000, SST, Gmsh tetrahedra + 14 snappyHexMesh layers (394k cells, wall y⁺ 0.48) | Darcy f from dp/dx / from wall shear, x/D 5.5–8.5 | Petukhov 0.02615 (pipe not fully developed, see notes) | 0.02539 (−2.9 %) / 0.02394 (−8.5 %) |
@@ -174,12 +174,15 @@ case writing, the OpenFOAM run and reading the fields back.
 **OpenFOAM v2612** (released December 2026; checked on 24 December 2026 on an M5 Max, with v2606
 beside it). `fluidcraft-cli validate all --cores 4` passes all 17 checks on both versions, the
 steady and compressible cases with the same numbers to the digits shown above, and the test suite
-passes on both. The cylinder wake varies between identical runs on either version (seven runs on
-v2606: St 0.1630–0.1647, mean C_D 1.324–1.340; eight on v2612: 0.1641–0.1646 and 1.334–1.339, and
-one that missed the band with 0.1574 and 1.291): potentialFoam's initialisation replaces the
-velocity kick meant to start the shedding, so it starts from round-off, saturates near t = 120, and
-the measurement from t = 100 depends on when. Two things changed in v2612 that FluidCraft has to
-know about:
+passes on both. The cylinder wake varied between identical runs on either version at the time
+(seven runs on v2606: St 0.1630–0.1647, mean C_D 1.324–1.340; eight on v2612: 0.1641–0.1646 and
+1.334–1.339, and one that missed the band with 0.1574 and 1.291): potentialFoam's initialisation
+replaced the velocity kick meant to start the shedding, so it started from round-off, settled near
+t = 120, and the measurement from t = 100 depended on when. Since 29 December 2026 the kick is put
+on potentialFoam's velocity, which has the wake settled by t = 80, and the measurement takes only
+settled periods (both in the notes below): five runs on each version gave St 0.1647 and mean C_D
+1.3407 every time, with a lift amplitude of 0.3245–0.3246. Two things changed in v2612 that
+FluidCraft has to know about:
 - **Linear-solver interface.** A solver now receives the coefficients of all coupled boundaries as
   one field with an offset per interface, where it used to receive one field per interface. The GPU
   pressure plug-in's source compiles for either (it asks `OPENFOAM >= 2612`, the version number
@@ -232,7 +235,9 @@ Mesh checks: block meshes reproduce the spec's graded spacing (cell centres with
 **Notes on behaviour found during validation**
 - Schäfer–Turek lift (1/500 of the drag) is not mesh-converged on unstructured Gmsh meshes: OpenFOAM gives 0.0085, 0.0138, 0.0115, 0.0130 and 0.0105 on meshes of 35k–114k cells while the drag stays at 5.578–5.581. The validation suite checks it only to ±30 %; drag and Δp are the real checks.
 - The cylinder wake needs PIMPLE outer correctors at Δt = 0.05 (Courant number above 1 near the cylinder): in PISO mode (1 outer corrector) the lift amplitude came out 0.41, 25 % high, and the mean drag 1.375.
+- A wake that is still growing sheds more slowly and with less drag than a settled one: in the period where the cylinder's lift amplitude is 0.6 % short of its final value, the Strouhal number and the mean drag are about 0.15 % low, and at 45 % of the final amplitude they are 19 % and 16 % low. Averages from a fixed time therefore depend on when the shedding started. The Strouhal number, mean drag and lift amplitude are measured over whole periods of the settled oscillation only: the last periods of the run, counted back from its end for as long as a period's lift amplitude stays within 0.5 % of the last one's, and never fewer than four (the amplitude closes about half of the remaining distance per period, so four such periods mean the last has arrived). With the kick the cylinder's wake is settled by t = 80, and all 15 periods between t = 100 and t = 200 count (`Benchmarks.analyseShedding`, `SheddingMeasurementTests`).
 - Hybrid initialization is OpenFOAM's potentialFoam where it applies (incompressible, single region, with an inlet); elsewhere — compressible, thermal or conjugate cases — FluidCraft writes uniform free-stream fields from the inlets, with the far-field speed from its Mach number. Starting the Mach 2.5 ramp from rest made rhoCentralFoam fail.
+- potentialFoam sets the velocity inside the domain to zero before it solves, so nothing of the velocity in `0/U` survives it, a patch included (patches of pressure, turbulence and scalars do: it leaves those fields alone). Up to 1.4.1 a velocity patch with hybrid initialization, the default, was therefore lost without a word in the log. FluidCraft now writes the velocity patches as two fields of their own (`0/fluidcraftPatchKeep`: 0 for a component a patch sets, 1 elsewhere; `0/fluidcraftPatchValue`: the values), which `decomposePar` splits like any field, and `setExprFields -dict system/fluidcraftVelocityPatches` blends them into potentialFoam's velocity: the cells and values are the ones a standard initialization would patch. potentialFoam then runs without `-writephi`, so the solver computes its first fluxes from the patched velocity (`VelocityPatchTests`).
 - Wind farm: OpenFOAM's wakes recover faster than a Jensen engineering wake model, which puts turbine 2 at about 0.88 of turbine 1. That is the known bias of the standard k-ε model, whose eddy viscosity is too high in wakes. The realizable k-ε model or a finer mesh (the module's *cells per diameter*) is the first thing to try.
 - Prism layers at sharp edges: snappyHexMesh collapses layers where they would fold (trailing edges, wing tips) and reports the thickness reached per patch; CAD Analysis also checks the face pyramids and keeps the mesh without layers if they fold.
 - The 10-diameter turbulent pipe starts from a 1/7-power profile and is not fully developed (wall shear still falls at x/D = 9); compare it with other OpenFOAM runs, not with the fully developed correlations.
@@ -586,9 +591,9 @@ Each one configures or runs OpenFOAM's own utilities where OpenFOAM has them (DM
 |---|---|---|
 | Problem cells (Mesh & Quality) | a distorted 6³ mesh through OpenFOAM's checkMesh | max skewness 0.9183, non-orthogonality 77.14°, aspect ratio 2000: identical; 36 high-aspect cells, 3 severely non-orthogonal faces, 3 inverted face pyramids: identical counts |
 | Surface check (before snappyHexMesh) | OpenFOAM's surfaceCheck on a closed and an open cube | closed: clean; open: 4 open edges reported |
-| Flow modes (DMD, STDMD) | cylinder tutorial, snapshots every 5 steps from 80 s | shedding mode at 0.16418 Hz: St = 0.1642 (published 0.164–0.166); start-up modes marked as dying out |
+| Flow modes (DMD, STDMD) | cylinder tutorial, snapshots every 5 steps from 80 s (a run from before the kick reached the solver: the wake was still growing in that window, and is settled by t = 80 now) | shedding mode at 0.16418 Hz: St = 0.1642 (published 0.164–0.166); start-up modes marked as dying out |
 | Far-field noise (Curle + `noise`) | a 0.25 Hz pure tone of known amplitude through the same `noise` run | peak at 0.254 Hz (bin width 0.0195 Hz); overall level 72.73 dB, exact 72.73 dB |
-| Starting OpenFOAM from the live preview | cylinder, 160 s of flow from standard initial fields and from the preview (1.7 s of GPU time) | lift reaches 90 % of its amplitude at t = 123.5 s (standard) and t = 0.1 s (preview); preview start sheds at St 0.1651 from the first period |
+| Starting OpenFOAM from the live preview | cylinder, 160 s of flow from its own initial fields and from the preview (1.7 s of GPU time) | lift reaches 90 % of its amplitude at t = 35 s from its own start (potential flow with the kick; 123.5 s while potentialFoam dropped the kick) and t = 0.1 s (preview); preview start sheds at St 0.1651 from the first period |
 | Compare runs | cavity 32² against itself and against 24² | itself: zero difference; 24²: every cell mapped, rms speed difference 0.028 of the lid speed |
 | Grid convergence (Celik et al. 2008) | the paper's worked example; cavity on 16², 24², 36² | example: p = 1.53, φ_ext = 6.1685, GCI 2.2 % (as published); cavity lid force: order 0.10, GCI 334 % (the lid corners are singular: flagged as not converging); bottom-wall force: GCI 0.03 % |
 | Parameter sweep | cavity viscosity ×1 and ×2 | two runs, lid force −0.0294 and −0.0555 |

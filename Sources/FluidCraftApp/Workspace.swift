@@ -430,7 +430,7 @@ final class Workspace {
         currentIteration = 0
         flowTime = 0
         if setup.initialization.method == .hybrid {
-            log("Initial fields: uniform values from the inlets; potentialFoam computes the potential-flow velocity at the start of the calculation.")
+            log("Initial fields: uniform values from the inlets; potentialFoam computes the potential-flow velocity at the start of the calculation\(setup.initialization.patches.isEmpty ? "." : ", and the patches are applied on top of it.")")
         } else {
             log("Initialization complete (standard\(setup.initialization.patches.isEmpty ? "" : ", \(setup.initialization.patches.count) patch(es)")). These fields are written as OpenFOAM's 0/ fields.")
         }

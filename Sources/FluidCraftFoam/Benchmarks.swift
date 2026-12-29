@@ -290,33 +290,79 @@ public enum Benchmarks {
         var cd = ReportDefinition(name: "cd", kind: .dragCoefficient); cd.zones = ["cylinder"]; cd.direction = [1, 0, 0]
         var cl = ReportDefinition(name: "cl", kind: .liftCoefficient); cl.zones = ["cylinder"]; cl.direction = [0, 1, 0]
         s.reports = [cd, cl]
-        // asymmetric kick to start shedding promptly
+        // asymmetric kick to start shedding promptly: with it the wake is settled by t = 80, without
+        // it the shedding grows from round-off and settles near t = 120, at a time that differs from
+        // run to run. (The initialization is hybrid: the kick is put on potentialFoam's velocity.)
         var kick = PatchSettings()
         kick.region = .box; kick.parameters = [0.5, 0, -1, 4, 1.5, 2]; kick.field = "y-velocity"; kick.value = 0.2
         s.initialization.patches = [kick]
         return (mesh, s)
     }
 
-    public struct SheddingResult: Sendable { public var strouhal: Double; public var cdMean: Double; public var clAmplitude: Double; public var periods: Int }
+    public struct SheddingResult: Sendable {
+        public var strouhal: Double
+        public var cdMean: Double
+        public var clAmplitude: Double
+        /// Whole periods of the settled oscillation that were measured.
+        public var periods: Int
+        /// Where the measured periods begin: the first of their zero up-crossings of the lift.
+        public var start: Double
+    }
 
-    /// Strouhal number from lift zero up-crossings after `settle`, mean drag and lift amplitude over whole periods.
-    public static func analyseShedding(_ h: ReportHistory, settle: Double, diameter: Double = 1, velocity: Double = 1) -> SheddingResult? {
+    /// Strouhal number, mean drag and lift amplitude of a periodic wake, measured over whole
+    /// periods (between zero up-crossings of the lift) of the settled oscillation only.
+    ///
+    /// A wake that is still growing sheds more slowly and with less drag than a settled one, so
+    /// averages over a window that takes in the growth depend on when the shedding started. The
+    /// periods measured are therefore the last ones of the history, counted back from its end for
+    /// as long as a period's lift amplitude stays within `tolerance` of the last period's; periods
+    /// before `settle` are never used. The amplitude approaches its final value by about half the
+    /// remaining distance per period (cylinder, Re = 100), so `minimumPeriods` such periods mean
+    /// that the last one has arrived; with fewer the wake has not settled and the result is nil.
+    public static func analyseShedding(_ h: ReportHistory, settle: Double, diameter: Double = 1, velocity: Double = 1,
+                                       tolerance: Double = 0.005, minimumPeriods: Int = 4) -> SheddingResult? {
         let cl = h.series("cl").filter { $0.0 >= settle }
         let cd = h.series("cd").filter { $0.0 >= settle }
         guard cl.count > 10 else { return nil }
-        var crossings: [Double] = []
+        // zero up-crossings of the lift: the time, and the first sample at or after it
+        var crossings: [(t: Double, i: Int)] = []
         for i in 1..<cl.count where cl[i - 1].1 < 0 && cl[i].1 >= 0 {
             let (t0, a) = cl[i - 1], (t1, b) = cl[i]
-            crossings.append(t0 + (t1 - t0) * (-a) / (b - a))
+            crossings.append((t0 + (t1 - t0) * (-a) / (b - a), i))
         }
-        guard crossings.count >= 3 else { return nil }
-        let periods = crossings.count - 1
-        let T = (crossings.last! - crossings.first!) / Double(periods)
-        let window = cd.filter { $0.0 >= crossings.first! && $0.0 <= crossings.last! }
-        let cdMean = window.map(\.1).reduce(0, +) / Double(max(window.count, 1))
-        let clw = cl.filter { $0.0 >= crossings.first! && $0.0 <= crossings.last! }.map(\.1)
-        let amp = ((clw.max() ?? 0) - (clw.min() ?? 0)) / 2
-        return SheddingResult(strouhal: diameter / (velocity * T), cdMean: cdMean, clAmplitude: amp, periods: periods)
+        let need = max(1, minimumPeriods)
+        guard crossings.count > need else { return nil }
+        // the largest value of sign × lift in a period, from a parabola through the top three samples
+        func peak(_ r: Range<Int>, sign: Double) -> Double {
+            guard let j = r.max(by: { sign * cl[$0].1 < sign * cl[$1].1 }) else { return 0 }
+            let y1 = sign * cl[j].1
+            guard j > 0, j + 1 < cl.count else { return y1 }
+            let y0 = sign * cl[j - 1].1, y2 = sign * cl[j + 1].1, curve = y0 - 2 * y1 + y2
+            return curve < 0 ? y1 - (y0 - y2) * (y0 - y2) / (8 * curve) : y1
+        }
+        // each period's amplitude: half the distance between its crest and its trough
+        let amplitude = (0..<crossings.count - 1).map { k -> Double in
+            let r = crossings[k].i..<crossings[k + 1].i
+            return (peak(r, sign: 1) + peak(r, sign: -1)) / 2
+        }
+        guard let last = amplitude.last, last > 0 else { return nil }
+        var first = amplitude.count - 1
+        while first > 0, abs(amplitude[first - 1] - last) <= tolerance * last { first -= 1 }
+        let periods = amplitude.count - first
+        guard periods >= need else { return nil }
+        let t0 = crossings[first].t, t1 = crossings[crossings.count - 1].t
+        // time average of the drag over exactly those periods (trapezoids, cut at both ends)
+        var area = 0.0
+        for i in 1..<max(cd.count, 1) {
+            let (ta, va) = cd[i - 1], (tb, vb) = cd[i]
+            let lo = max(ta, t0), hi = min(tb, t1)
+            guard hi > lo, tb > ta else { continue }
+            func at(_ t: Double) -> Double { va + (vb - va) * (t - ta) / (tb - ta) }
+            area += 0.5 * (at(lo) + at(hi)) * (hi - lo)
+        }
+        let T = (t1 - t0) / Double(periods)
+        return SheddingResult(strouhal: diameter / (velocity * T), cdMean: area / (t1 - t0),
+                              clAmplitude: amplitude[first...].reduce(0, +) / Double(periods), periods: periods, start: t0)
     }
 
     // MARK: Schäfer & Turek (1996) 2D-1: steady cylinder in a channel, Re = 20

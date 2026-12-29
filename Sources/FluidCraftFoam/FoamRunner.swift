@@ -89,8 +89,14 @@ public enum FoamRunPlan {
                                 parallel: false, logName: "decomposePar"))
         }
         if report.runsPotentialFoam {
+            // potentialFoam's fluxes describe the potential flow alone: when velocity patches are put
+            // on its result, the solver computes the fluxes from the patched velocity instead
             st.append(FoamStage(id: "potentialFoam", title: "Potential-flow initialisation", command: "potentialFoam",
-                                arguments: ["-writephi"], parallel: par, logName: "potentialFoam"))
+                                arguments: report.appliesVelocityPatches ? [] : ["-writephi"], parallel: par, logName: "potentialFoam"))
+            if report.appliesVelocityPatches {
+                st.append(FoamStage(id: "velocityPatches", title: "Velocity patches on the potential flow", command: "setExprFields",
+                                    arguments: ["-dict", Writer.velocityPatchDictionary], parallel: par, logName: "setExprFields"))
+            }
         }
         func custom(_ phase: FoamCustomStage.Phase) -> [FoamStage] {
             o.customStages.filter { $0.phase == phase && !$0.command.trimmingCharacters(in: .whitespaces).isEmpty }.enumerated().map { i, c in

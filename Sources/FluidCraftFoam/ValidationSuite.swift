@@ -154,12 +154,15 @@ public enum ValidationSuite {
         case .cylinder100:
             let (m, s) = try Benchmarks.cylinderCase(dt: 0.05, endTime: 200)
             let sol = try solve(m, s, cores: cores, log: progress)
+            // measured over the settled periods after t = 100 (all fifteen of them: the kick in the
+            // initial velocity has the wake settled by t = 80)
             if let r = Benchmarks.analyseShedding(sol.reportHistory, settle: 100) {
+                log(String(format: "measured over %d shedding periods from t = %.1f s", r.periods, r.start))
                 add("Strouhal number", "0.164 – 0.166 (±3%)", fmt(r.strouhal), abs(r.strouhal - 0.165) / 0.165 < 0.03)
                 add("Mean drag coefficient", "1.33 – 1.35 (±3%)", fmt(r.cdMean), abs(r.cdMean - 1.34) / 1.34 < 0.03)
                 add("Lift amplitude", "0.32 – 0.34 (±10%)", fmt(r.clAmplitude), abs(r.clAmplitude - 0.33) / 0.33 < 0.10)
             } else {
-                add("Periodic shedding", "present", "not detected", false)
+                add("Settled periodic shedding", "at least 4 periods after t = 100", "not found", false)
             }
         }
         return rows

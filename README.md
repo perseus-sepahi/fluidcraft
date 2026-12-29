@@ -78,7 +78,7 @@ Every number is OpenFOAM's solution, set up and read back by FluidCraft:
 | Lid-driven cavity, Re = 100 | centreline velocities within 0.0044 / 0.0091 | Ghia et al. 1982 |
 | Natural convection, Ra = 10⁵ | Nusselt number 4.526 | 4.519 (de Vahl Davis 1983) |
 | Turbulent flat plate, Spalart–Allmaras | skin friction −2.1 % | Kármán–Schoenherr |
-| Cylinder wake, Re = 100 | Strouhal number 0.1645 | 0.164–0.166 |
+| Cylinder wake, Re = 100 | Strouhal number 0.1647 | 0.164–0.166 |
 | Mach 2.5 flow over a 15° ramp | pressure ratio 2.4687 | 2.4696 (oblique-shock theory) |
 | Liquid-cooled chip | 99.89 W carried away of 100 W in | energy balance |
 

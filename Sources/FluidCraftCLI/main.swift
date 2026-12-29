@@ -522,7 +522,7 @@ func foamRun(caseIndex: Int?, tutorial: String?) throws {
     print("FluidCraft → OpenFOAM: \(setup.title) — \(mesh.summary)")
     if initial == nil, let f = try FoamSolve.initialFields(mesh: mesh, setup: setup) {
         initial = f
-        print("Initial fields from FluidCraft's standard initialization")
+        print("Initial fields from FluidCraft's initialization")
     }
     if args.contains("--write-only") {
         let d = FoamLocations.caseDirectory(for: setup)

@@ -3,8 +3,47 @@ import FluidCraftMesh
 
 /// FluidCraft's standard initialization: uniform values (or expressions of x, y, z, or the values
 /// of a boundary zone) plus patched regions. The result is written as OpenFOAM's `0/` fields.
-/// Hybrid initialization is OpenFOAM's `potentialFoam`, run as the first stage of the solve.
+/// Hybrid initialization is OpenFOAM's `potentialFoam`, run as the first stage of the solve;
+/// it replaces the velocity field, so velocity patches are applied again after it
+/// (`velocityPatches`).
 public enum InitialFields {
+    /// The patch fields that set a velocity component, in x, y, z order.
+    static let velocityFields = ["x-velocity", "y-velocity", "z-velocity"]
+
+    /// A patch value at a cell centre.
+    static func value(_ v: Quantity, at c: Vec3, exprs: [String: Expr]) -> Double {
+        switch v {
+        case .constant(let d): return d
+        case .expression(let e): return (try? Expr(e, named: exprs).value(x: c.x, y: c.y, z: c.z, t: 0)) ?? 0
+        }
+    }
+
+    /// What the setup's patches do to the velocity, cell by cell: `keep` is 0 for a component
+    /// that a patch sets and 1 for one it leaves alone, `value` is what the patch sets (0 where it
+    /// sets nothing), so that the patched velocity is keep × velocity + value, component by
+    /// component. Later patches win over earlier ones, as in `fill`. nil when no patch reaches a
+    /// velocity component of any cell.
+    ///
+    /// `fill` applies the same patches to FluidCraft's own initial fields. This is for the start
+    /// that OpenFOAM computes: potentialFoam sets the whole velocity field from the boundary
+    /// conditions alone, so a velocity patch has to be put on top of its result.
+    public static func velocityPatches(_ setup: CaseSetup, mesh m: Mesh, exprs: [String: Expr]) -> (keep: [Vec3], value: [Vec3])? {
+        let patches = setup.initialization.patches.filter { velocityFields.contains($0.field) }
+        guard !patches.isEmpty else { return nil }
+        var keep = [Vec3](repeating: Vec3(1, 1, 1), count: m.nCells)
+        var value = [Vec3](repeating: .zero, count: m.nCells)
+        var any = false
+        for patch in patches {
+            guard let axis = velocityFields.firstIndex(of: patch.field) else { continue }
+            for c in 0..<m.nCells where inside(patch, m.cellCentres[c]) {
+                keep[c][axis] = 0
+                value[c][axis] = Self.value(patch.value, at: m.cellCentres[c], exprs: exprs)
+                any = true
+            }
+        }
+        return any ? (keep, value) : nil
+    }
+
     /// The setup's initial fields need computing in FluidCraft: standard initialization, patches,
     /// or hybrid initialization where potentialFoam cannot run (compressible, thermal or
     /// multi-region cases, or no inflow) — then the fields start from the inlet conditions.
@@ -16,12 +55,7 @@ public enum InitialFields {
         let setup = s.setup, m = s.mesh, st = s.state, bc = s.bc
         let nC = m.nCells, nI = m.nInternalFaces
         let ini = setup.initialization
-        func q(_ v: Quantity, _ c: Vec3) -> Double {
-            switch v {
-            case .constant(let d): return d
-            case .expression(let e): return (try? Expr(e, named: s.exprs).value(x: c.x, y: c.y, z: c.z, t: 0)) ?? 0
-            }
-        }
+        func q(_ v: Quantity, _ c: Vec3) -> Double { value(v, at: c, exprs: s.exprs) }
         // inlet averages (hybrid defaults); temperature falls back to fixed-temperature walls
         var inletArea = 0.0, avgT = 0.0, avgK = 0.0, avgOm = 0.0, avgEps = 0.0, avgNut = 0.0, avgU = Vec3.zero
         var outletArea = 0.0, avgP = 0.0, tArea = 0.0, tSum = 0.0

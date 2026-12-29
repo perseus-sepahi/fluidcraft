@@ -10,6 +10,10 @@ public struct FoamCaseReport: Sendable {
     public var turbulence: FoamTurbulenceModel
     public var cores: Int
     public var runsPotentialFoam: Bool
+    /// The Initialization page's velocity patches are applied after potentialFoam, which sets the
+    /// whole velocity field from the boundary conditions: a `setExprFields` stage follows it
+    /// (`system/fluidcraftVelocityPatches`).
+    public var appliesVelocityPatches = false
     public var files: [String] = []
     public var warnings: [String] = []
     /// Report definitions OpenFOAM evaluates live: FluidCraft report name → how to read it from
@@ -344,6 +348,12 @@ final class Writer {
     let interfaces: [String: (region: String, patch: String)]
     /// Pressure solved by the Metal plug-in (metalAMGPCG).
     var gpuPressure = false
+    /// The Initialization page's velocity patches, when potentialFoam runs on FluidCraft's initial
+    /// fields: it replaces the velocity, so they are written as two fields of their own and put on
+    /// its result by setExprFields (`writeVelocityPatches`).
+    let velocityPatches: (keep: [Vec3], value: [Vec3])?
+    static let patchKeepField = "fluidcraftPatchKeep", patchValueField = "fluidcraftPatchValue"
+    static let velocityPatchDictionary = "system/fluidcraftVelocityPatches"
 
     init(mesh: Mesh, setup: CaseSetup, dir: URL, initial: FlowState?, startTime: Double,
          region: String? = nil, interfaces: [String: (region: String, patch: String)] = [:], app appOverride: FoamApplication? = nil) {
@@ -368,6 +378,12 @@ final class Writer {
         report = FoamCaseReport(application: app, turbulence: turb, cores: max(1, setup.openfoam.cores),
                                 runsPotentialFoam: FoamCaseWriter.runsPotentialFoam(setup, app: app, mesh: mesh, initial: initial),
                                 kinematicPressure: !app.isThermal, density: mat.density, operatingPressure: setup.general.operatingPressure)
+        if report.runsPotentialFoam, setup.openfoam.initialFields == .fluidcraft, initial?.isInitialization == true {
+            velocityPatches = InitialFields.velocityPatches(setup, mesh: mesh, exprs: compiled)
+        } else {
+            velocityPatches = nil
+        }
+        report.appliesVelocityPatches = velocityPatches != nil
     }
 
     func prepare() throws {
@@ -855,6 +871,44 @@ final class Writer {
 
     // MARK: 0/
 
+    /// potentialFoam starts from zero velocity inside the domain and writes the potential flow of
+    /// the boundary conditions, so a velocity patch in `0/U` does not survive it. The patches go
+    /// into two fields of their own, which decomposePar splits like any other, and setExprFields
+    /// blends them into potentialFoam's velocity before the solver starts: FluidCraft has chosen
+    /// the cells and worked out the values, as for a standard initialization, and OpenFOAM only
+    /// combines the fields.
+    func writeVelocityPatches() throws {
+        guard let vp = velocityPatches else { return }
+        let keep = Writer.patchKeepField, value = Writer.patchValueField
+        let calculated = "        type            calculated;\n        value           uniform (0 0 0);\n"
+        try field(keep, cls: "volVectorField", dim: "[0 0 0 0 0 0 0]", values: internalVector(vp.keep, uniform: Vec3(1, 1, 1))) { _ in calculated }
+        try field(value, cls: "volVectorField", dim: "[0 1 -1 0 0 0 0]", values: internalVector(vp.value, uniform: .zero)) { _ in calculated }
+        let name = (Writer.velocityPatchDictionary as NSString).lastPathComponent
+        var t = FoamFile.header("dictionary", name, location: "system")
+        t += """
+        // The Initialization page's velocity patches, put on potentialFoam's velocity field by
+        //     setExprFields -dict \(Writer.velocityPatchDictionary)
+        // \(keep) is 0 for a velocity component that a patch sets and 1 elsewhere;
+        // \(value) holds the values the patches set (0 elsewhere).
+
+        readFields      ( U \(keep) \(value) );
+
+        expressions
+        (
+            U
+            {
+                field       U;
+                expression
+                #{
+                    vector(\(keep).x()*U.x() + \(value).x(), \(keep).y()*U.y() + \(value).y(), \(keep).z()*U.z() + \(value).z())
+                #};
+            }
+        );
+
+        """
+        try put(Writer.velocityPatchDictionary, t)
+    }
+
     var initialVelocity: Vec3 {
         let v = s.initialization.velocity
         return Vec3(v[0].constantValue ?? 0, v.count > 1 ? v[1].constantValue ?? 0 : 0, v.count > 2 ? v[2].constantValue ?? 0 : 0)
@@ -917,6 +971,8 @@ final class Writer {
                 return "        type            zeroGradient;\n"
             }
         }
+
+        try writeVelocityPatches()
 
         // p (and p_rgh)
         let pInternal = internalScalar(st.map { $0.p.map(pressureValue) }, uniform: pressureValue(s.initialization.gaugePressure.constantValue ?? 0))
@@ -2415,7 +2471,12 @@ final class Writer {
         if !pre.setFieldsRegions.isEmpty { allrun += "runApplication setFields\n" }
         if let y = pre.boundaryLayerThickness { allrun += "runApplication applyBoundaryLayer -ybl \(FoamNum.s(y))\n" }
         if cores > 1 { allrun += "runApplication decomposePar -force\n" }
-        if report.runsPotentialFoam { allrun += (cores > 1 ? "runParallel" : "runApplication") + " potentialFoam -writephi\n" }
+        if report.runsPotentialFoam {
+            // with velocity patches to come, the solver computes its fluxes from the patched velocity
+            let run = cores > 1 ? "runParallel" : "runApplication"
+            allrun += run + " potentialFoam\(report.appliesVelocityPatches ? "" : " -writephi")\n"
+            if report.appliesVelocityPatches { allrun += run + " setExprFields -dict \(Writer.velocityPatchDictionary)\n" }
+        }
         // custom stages: OpenFOAM applications only, every word quoted (never shell-interpreted)
         func customLine(_ c: FoamCustomStage) -> String {
             let w = c.words

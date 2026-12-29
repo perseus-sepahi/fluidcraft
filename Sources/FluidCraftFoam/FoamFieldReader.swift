@@ -224,6 +224,9 @@ public enum FoamFieldReader {
             skipSpace()
             let n = Int(try number())
             skipSpace()
+            // an empty list in a binary file is a bare 0 (a patch with no faces: every processor's
+            // part of a decomposed case has some); an ASCII file writes it as 0()
+            if n == 0, peek != UInt8(ascii: "("), peek != UInt8(ascii: "{") { return .list([], components: comps) }
             if peek == UInt8(ascii: "{") {
                 pos += 1
                 var one: [Double] = []

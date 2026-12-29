@@ -175,7 +175,8 @@ public enum FoamWallTreatment: String, Codable, CaseIterable, Sendable {
 /// Where the initial (0/) fields come from.
 public enum FoamInitialFields: String, Codable, CaseIterable, Sendable {
     /// The Initialization page decides: standard initialization (values, expressions, patches)
-    /// is written as nonuniform internal fields; hybrid runs potentialFoam on uniform fields.
+    /// is written as nonuniform internal fields; hybrid runs potentialFoam on uniform fields and
+    /// then puts the velocity patches on its result (potentialFoam alone would drop them).
     /// A loaded solution is written instead when there is one, so OpenFOAM continues from it.
     case fluidcraft = "curlew"   // stored value kept so older case files still read
     /// Uniform internal fields from the Initialization page's standard values.

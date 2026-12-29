@@ -177,7 +177,7 @@ struct InitializationPage: View {
                 }
                 .pickerStyle(.radioGroup)
                 if ws.setup.initialization.method == .hybrid {
-                    Text("OpenFOAM's potentialFoam computes a potential-flow velocity field as the first stage of the calculation (incompressible cases with an inlet); temperature and turbulence take averaged inlet values. Velocity patches are replaced by the potential flow.")
+                    Text("OpenFOAM's potentialFoam computes a potential-flow velocity field as the first stage of the calculation (incompressible cases with an inlet); temperature and turbulence take averaged inlet values. Patches are applied on top: velocity patches are put on the potential flow before the solver starts.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

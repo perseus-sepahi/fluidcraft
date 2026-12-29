@@ -137,10 +137,12 @@ private func cubeSurface() -> TriSurface {
         d.append(Data(");\nboundaryField\n{\n    a { type fixedValue; value nonuniform List<scalar> 2(".utf8))
         var two: [Double] = [7, 8]
         two.withUnsafeBytes { d.append(contentsOf: $0) }
-        d.append(Data("); }\n}\n".utf8))
+        // a patch without faces, as in a processor's part of a decomposed case: a bare 0 in binary
+        d.append(Data("); }\n    none { type calculated; value nonuniform List<scalar> 0; }\n    b { type fixedValue; value uniform 4; }\n}\n".utf8))
         let f = try FoamFieldReader.parse(d)
         #expect(f.internalField?.scalars(count: 3) == [0.5, -2, 1e-300])
         #expect(f.patchValues["a"]?.scalars(count: 2) == [7, 8])
+        #expect(f.patchValues["none"]?.scalars(count: 0) == [] && f.patchValues["b"]?.scalars(count: 1) == [4])
     }
 
     @Test func logParser() {

@@ -267,7 +267,8 @@ let hasMetal = MTLCreateSystemDefaultDevice() != nil
     }
 
     /// OpenFOAM started from the preview's flow sheds at once: within 40 s the lift oscillates at
-    /// its developed amplitude (0.325; standard initial fields need about 120 s to get there)
+    /// its developed amplitude (0.325; the case's own start, potential flow with a kick, needs
+    /// about 70 s to get there, and 120 s when it had lost the kick)
     /// at the right frequency. Also guards against potentialFoam overwriting the preview's flow.
     @Test(.enabled(if: hasOpenFOAM)) func openFOAMStartsFromThePreview() throws {
         var (mesh, setup) = try Benchmarks.cylinderCase(dt: 0.05, endTime: 40)
