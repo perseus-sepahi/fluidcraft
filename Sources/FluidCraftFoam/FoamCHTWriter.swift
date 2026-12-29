@@ -125,6 +125,7 @@ enum FoamCHTWriter {
             w.writesFields = writeFields
             w.extraFunctions = wroteControl ? "" : solidFunctions
             w.writesGlobalFiles = !wroteControl
+            w.gravityDatum = 0.5 * (m.bounds.min + m.bounds.max)
             wroteControl = true
             try w.prepare()
             if writeMesh {

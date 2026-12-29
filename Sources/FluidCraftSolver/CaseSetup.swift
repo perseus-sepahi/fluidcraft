@@ -15,7 +15,8 @@ public struct GeneralSettings: Codable, Sendable, Equatable {
     public var operatingPressure = 101325.0
     /// Reference temperature for Boussinesq buoyancy.
     public var operatingTemperature = 288.16
-    /// Density removed from the body-force term (nil: use the fluid density).
+    /// Density of the still fluid outside every open boundary under gravity: it sets the weight
+    /// added to the pressure given there (nil: the fluid at each boundary's own temperature).
     public var operatingDensity: Double? = nil
     public var referencePressureLocation: [Double] = [0, 0, 0]
     public init() {}

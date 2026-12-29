@@ -298,6 +298,89 @@ private func cubeSurface() -> TriSurface {
         #expect(read(dir, "0/T").contains("uniform 301"))
     }
 
+    /// Open boundaries of a buoyant case under gravity: the reference height goes to the middle of
+    /// the mesh, and each face of a pressure outlet or inlet holds the set pressure plus the weight
+    /// of the outside fluid between that height and the face. Without gravity nothing changes.
+    @Test(.enabled(if: hasOpenFOAM)) func openBoundariesUnderGravity() throws {
+        let mesh = try BlockMeshSpec(x: BlockAxis(from: 0, to: 0.4, cells: 4), y: BlockAxis(from: 1, to: 1.2, cells: 4), depth: 0.01, patches: [
+            PatchRule(name: "inlet", kind: .pressureInlet, boxMin: [0, 1, -1], boxMax: [0, 1.2, 1]),
+            PatchRule(name: "outlet", kind: .pressureOutlet, boxMin: [0.4, 1, -1], boxMax: [0.4, 1.2, 1]),
+        ]).build()
+        var s = CaseSetup()
+        s.models.viscous = .laminar; s.models.energy = true
+        var gas = Material(name: "air-iig"); gas.densityMethod = .incompressibleIdealGas
+        s.materials.append(gas)
+        s.adopt(mesh: mesh)
+        for k in s.cellZones.keys { s.cellZones[k]!.material = "air-iig" }
+        var cold = BoundarySettings(type: .pressureInlet); cold.temperature = 280; cold.gaugePressure = 2
+        s.boundaries["inlet"] = cold
+        s.boundaries["outlet"] = BoundarySettings(type: .pressureOutlet)
+        /// The pressure list of a patch in 0/p_rgh, under `key` ("p" or "p0"), and the patch's type.
+        func written(_ s: CaseSetup, _ patch: String, _ key: String, initial: FlowState? = nil) throws -> (type: String, values: [Double], hRef: String, p: [Double], prgh: [Double]) {
+            let dir = tempDir("open")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            try FoamCaseWriter.write(mesh: mesh, setup: s, to: dir, initial: initial)
+            let text = read(dir, "0/p_rgh")
+            /// The internal field of a file: one number per cell.
+            func cells(_ file: String) -> [Double] {
+                let entry = read(dir, file).components(separatedBy: "internalField   ").dropFirst().first?.components(separatedBy: ";").first ?? ""
+                if entry.hasPrefix("uniform") { return [Double](repeating: Double(entry.dropFirst(8)) ?? .nan, count: mesh.nCells) }
+                return entry.components(separatedBy: "(").last!.split(whereSeparator: { " \n)".contains($0) }).compactMap { Double($0) }
+            }
+            let block = try #require(text.components(separatedBy: "    \(patch)\n    {\n").dropFirst().first?.components(separatedBy: "\n    }\n").first)
+            let type = String(try #require(block.components(separatedBy: "type            ").dropFirst().first?.prefix { $0 != ";" }))
+            let entry = String(try #require(block.components(separatedBy: "        \(key) ").dropFirst().first?.prefix { $0 != ";" })).trimmingCharacters(in: .whitespaces)
+            let numbers = entry.hasPrefix("uniform") ? [Double(entry.dropFirst(8))].compactMap { $0 }
+                : entry.components(separatedBy: "(").last!.split(whereSeparator: { " \n)".contains($0) }).compactMap { Double($0) }
+            return (type, numbers, read(dir, "constant/hRef"), cells("0/p"), cells("0/p_rgh"))
+        }
+        let g = 9.81, R = Writer.foamGasConstant / 28.966
+        let ys = mesh.boundaryZones.first { $0.name == "outlet" }!.faceRange.map { mesh.faceCentres[$0].y }
+
+        // no gravity: as before, one value and no reference height
+        let flat = try written(s, "outlet", "p")
+        #expect(flat.type == "prghPressure" && flat.values == [101325] && flat.hRef.isEmpty)
+        #expect(flat.p.allSatisfy { $0 == 101325 } && flat.prgh.allSatisfy { $0 == 101325 })
+
+        // gravity: heights from the middle of the mesh (y = 1.1 m), air at each boundary's own temperature
+        s.general.gravityEnabled = true; s.general.gravity = [0, -g, 0]
+        let out = try written(s, "outlet", "p")
+        #expect(out.hRef.contains("value           1.1;"))
+        #expect(out.values.count == ys.count)
+        #expect(zip(out.values, ys).allSatisfy { abs($0 - (101325 + 101325 / (R * 300) * g * (1.1 - $1))) < 1e-9 })
+        // the run starts with the air's weight carried: p hydrostatic, p_rgh the pressure of the Initialization page
+        let yc = mesh.cellCentres.map(\.y)
+        #expect(out.prgh.allSatisfy { $0 == 101325 })
+        #expect(out.p.count == yc.count && zip(out.p, yc).allSatisfy { abs($0 - (101325 + 101325 / (R * 300) * g * (1.1 - $1))) < 1e-9 })
+        // a solution holds the static pressure: it goes into p as it is, and p_rgh has the weight taken off
+        let solved = try Solution(mesh: mesh, setup: s)
+        solved.loadInitialFields()
+        solved.adoptFlow(u: solved.state.u, p: yc.map { 5 - 2 * $0 })
+        let again = try written(s, "outlet", "p", initial: solved.state)
+        #expect(zip(again.p, yc).allSatisfy { abs($0 - (101325 + 5 - 2 * $1)) < 1e-9 })
+        #expect(zip(again.prgh, zip(yc, solved.state.T)).allSatisfy { abs($0 - (101325 + 5 - 2 * $1.0 - 101325 / (R * $1.1) * g * (1.1 - $1.0))) < 1e-9 })
+        let into = try written(s, "inlet", "p0")
+        #expect(into.type == "prghTotalPressure" && into.values.count == ys.count)
+        #expect(Set(into.values.map { String(format: "%.9f", $0) }) == Set(ys.map { String(format: "%.9f", 101327 + 101325 / (R * 280) * g * (1.1 - $0)) }))
+
+        // an operating density: the same outside fluid at every opening
+        s.general.operatingDensity = 1.2
+        let fixed = try written(s, "outlet", "p")
+        #expect(zip(fixed.values, ys).allSatisfy { abs($0 - (101325 + 1.2 * g * (1.1 - $1))) < 1e-9 })
+        #expect(Set(try written(s, "inlet", "p0").values.map { String(format: "%.9f", $0 - 2) }) == Set(fixed.values.map { String(format: "%.9f", $0) }))
+        s.general.operatingDensity = nil
+
+        // the Boussinesq solvers work with pressure over density and density over the reference density
+        var bq = Material(name: "bq"); bq.densityMethod = .boussinesq; bq.density = 1.2; bq.thermalExpansion = 0.003
+        s.materials.append(bq)
+        for k in s.cellZones.keys { s.cellZones[k]!.material = "bq" }
+        s.general.operatingTemperature = 290
+        let kin = try written(s, "outlet", "p")
+        #expect(FoamCaseWriter.resolvedApplication(s) == .buoyantBoussinesqSimpleFoam)
+        #expect(zip(kin.values, ys).allSatisfy { abs($0 - (1 - 0.003 * (300 - 290)) * g * (1.1 - $1)) < 1e-12 })
+        #expect(kin.prgh.allSatisfy { $0 == 0 })
+    }
+
     @Test(.enabled(if: hasOpenFOAM)) func reportsBecomeFunctionObjects() throws {
         var (mesh, s) = try Benchmarks.cavityCase(re: 100, cells: 8)
         var cd = ReportDefinition(name: "drag", kind: .dragCoefficient); cd.zones = [mesh.boundaryZones[0].name]
@@ -448,16 +531,18 @@ private func cubeSurface() -> TriSurface {
         ], cellZones: zones).build()
     }
 
-    func runFoam(_ mesh: Mesh, _ setup: CaseSetup, tag: String) throws -> (Solution, FoamSolve.Outcome) {
+    /// `keep`: leave the case folder after the run. `continuing`: go on from the newest time in a kept folder.
+    func runFoam(_ mesh: Mesh, _ setup: CaseSetup, tag: String, keep: Bool = false, continuing: Bool = false) throws -> (Solution, FoamSolve.Outcome) {
         var s = setup
         s.openfoam.caseDirectory = "/tmp/fluidcraft-test-\(tag)"
-        try? FileManager.default.removeItem(atPath: s.openfoam.caseDirectory)
+        s.openfoam.continueFromLatestTime = continuing
+        if !continuing { try? FileManager.default.removeItem(atPath: s.openfoam.caseDirectory) }
         if s.openfoam.initialFields == .fluidcraft { s.openfoam.initialFields = .uniform }
         var lines: [String] = []
         let out = try FoamSolve(mesh: mesh, setup: s).run(initial: nil, log: { lines.append($0) }, progress: { _, _, _, _ in })
         #expect(out.failure == nil, "\(tag): \(out.failure ?? "")")
         if out.failure != nil || out.solution == nil { print("LOG \(tag): \(out.failure ?? "")\n" + lines.suffix(25).joined(separator: "\n")) }
-        else if ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil {
+        else if !keep && ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil {
             try? FileManager.default.removeItem(atPath: s.openfoam.caseDirectory)   // kept for inspection on failure, or when asked
         }
         return (try #require(out.solution), out)
@@ -537,33 +622,189 @@ private func cubeSurface() -> TriSurface {
         #expect(abs(cl - foamCl) < 1e-6 * foamCd, "lift \(cl) vs OpenFOAM's \(foamCl)")
     }
 
-    /// buoyantSimpleFoam (incompressible ideal gas) heated channel: the heat added at the wall
-    /// leaves through the outlet.
-    @Test(.enabled(if: hasFoam)) func buoyantSimpleEnergyBalance() throws {
-        let mesh = try channel()
+    /// The heated channel of the buoyancy tests: air as an incompressible ideal gas enters at
+    /// 0.1 m/s and 300 K under a ceiling heated with `heatFlux` (W/m²), gravity downwards. Warm air
+    /// under a ceiling is stably stratified, so the flow is steady; at 50 W/m² the buoyancy is strong
+    /// beside the inflow (Richardson number about 65).
+    func heatedChannel(_ mesh: Mesh, heatFlux: Double, gravity: Bool = true) -> CaseSetup {
         var s = airChannel(mesh)
         s.models.energy = true
         var gas = Material(name: "air-iig"); gas.densityMethod = .incompressibleIdealGas
         s.materials.append(gas)
         for k in s.cellZones.keys { s.cellZones[k]!.material = "air-iig" }
-        // heated ceiling: stably stratified, so the flow is steady
-        var hot = BoundarySettings(type: .wall); hot.thermalCondition = .heatFlux; hot.heatFlux = 50
+        var hot = BoundarySettings(type: .wall); hot.thermalCondition = .heatFlux; hot.heatFlux = .constant(heatFlux)
         s.boundaries["top"] = hot
-        s.general.gravityEnabled = true; s.general.gravity = [0, -9.81, 0]
-        s.run.iterations = 3000
-        let (sol, out) = try runFoam(mesh, s, tag: "buoy")
+        s.general.gravityEnabled = gravity; s.general.gravity = [0, -9.81, 0]
+        // The factors of OpenFOAM's own buoyant tutorials. With FluidCraft's general ones (p_rgh 0.3,
+        // U 0.7, h 0.7) the steady solver stalls at this heating: residuals near 0.3, balance ±10 %.
+        s.openfoam.relaxationP = 0.7; s.openfoam.relaxationU = 0.3; s.openfoam.relaxationEnergy = 0.3
+        return s
+    }
+
+    /// Density of air at 300 K as the incompressible ideal gas has it (OpenFOAM's gas constant).
+    var air300: Double { 101325 / (Writer.foamGasConstant / 28.966 * 300) }
+
+    /// Smallest mass flux through the faces of a boundary: negative where fluid comes in.
+    func leastOutflow(_ zone: String, _ s: Solution) -> Double {
+        Reports.zoneFaces([zone], s).map { s.state.massFlux[$0] }.min() ?? 0
+    }
+
+    /// buoyantSimpleFoam (incompressible ideal gas) heated channel under gravity: the heat put in
+    /// at the ceiling (0.2 W) leaves with the air, and nothing comes back in through the outlet.
+    ///
+    /// Until 1.4.1 this case never converged and its balance swung between -49 % and +23 % with the
+    /// iteration count, because the outlet held one static pressure over its height: the air
+    /// outside weighed nothing, so the air inside poured out at the bottom of the outlet and was
+    /// drawn back in at the top, at 1.7 m/s beside an inflow of 0.1 m/s. The outlet now carries the
+    /// weight of the outside air (`Writer.openBoundaryPressure`). The run stops by itself near
+    /// iteration 1440 with the balance at -0.06 %: 0.05 % is heat conducted back through the inlet
+    /// face under the ceiling, which the report does not count. It is checked at three iteration
+    /// counts, one of them short of convergence, so that a pass is not a matter of where the run stops.
+    @Test(.enabled(if: hasFoam), arguments: [1000, 1500, 3000])
+    func buoyantSimpleEnergyBalance(iterations: Int) throws {
+        let mesh = try channel()
+        var s = heatedChannel(mesh, heatFlux: 50)
+        s.run.iterations = iterations
+        let (sol, out) = try runFoam(mesh, s, tag: "buoy-\(iterations)")
         #expect(out.report.application == .buoyantSimpleFoam)
         let qIn = 50 * 0.4 * 0.01
         let qOut = -report(.heatTransferRate, ["inlet", "outlet"], sol)
-        // Not a reliable check yet. With this much heating the steady solver never settles (p_rgh's
-        // residual stays near 0.2), on OpenFOAM v2606 and v2612 alike, and the balance of whichever
-        // iteration is last swings between about -30 % and +35 %: it is within 3 % after exactly 3000
-        // iterations on v2606 (-0.3 %) and not on v2612 (+5.6 %). With gentler heating the run settles
-        // and the two versions agree to four digits, 2 to 5 % short of the heat put in. Until the case
-        // converges, a miss here says nothing about OpenFOAM or FluidCraft.
-        withKnownIssue("the heated channel does not converge, so its heat balance is a matter of the last iteration", isIntermittent: true) {
-            #expect(abs(qOut - qIn) / qIn < 0.03, "heat out \(qOut) vs in \(qIn)")
+        let ran = out.residuals.iterations.last ?? 0
+        print(String(format: "heated channel, at most %d iterations: ran %d, heat out %.5f W of %.1f W (%+.3f %%), least outflow at the outlet %.2e kg/s", iterations, ran, qOut, qIn, (qOut - qIn) / qIn * 100, leastOutflow("outlet", sol)))
+        #expect(abs(qOut - qIn) / qIn < 0.005, "heat out \(qOut) vs in \(qIn) after \(ran) iterations")
+        #expect(leastOutflow("outlet", sol) > 0, "air comes back in through the outlet")
+        if iterations >= 1500 { #expect(ran < iterations, "the run did not converge: it used all \(iterations) iterations") }
+    }
+
+    /// The per-face pressures of an open boundary must survive what OpenFOAM does to a case: a
+    /// split over two processors (decomposePar, reconstructPar) and a run continued from a saved
+    /// time. The heated channel, stopped at 600 iterations on two cores and then continued to
+    /// convergence, must end as the serial run does, with the outlet still holding the pressure
+    /// of the outside air at every height.
+    @Test(.enabled(if: hasFoam)) func openBoundaryPressureSurvivesSplitAndRestart() throws {
+        let mesh = try channel()
+        var s = heatedChannel(mesh, heatFlux: 50)
+        s.openfoam.cores = 2
+        s.run.iterations = 600
+        defer { if ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil { try? FileManager.default.removeItem(atPath: "/tmp/fluidcraft-test-buoy-restart") } }
+        let (_, first) = try runFoam(mesh, s, tag: "buoy-restart", keep: true)
+        #expect(first.residuals.iterations.last == 600)
+        s.run.iterations = 2400
+        let (sol, out) = try runFoam(mesh, s, tag: "buoy-restart", keep: true, continuing: true)
+        let qIn = 50 * 0.4 * 0.01
+        let qOut = -report(.heatTransferRate, ["inlet", "outlet"], sol)
+        let nI = mesh.nInternalFaces
+        // gauge pressure 0 is the pressure at mid-height (y = 0.05 m); elsewhere the outside air's weight is added
+        let worst = Reports.zoneFaces(["outlet"], sol).map { f in
+            abs(sol.state.bP[f - nI] - air300 * 9.81 * (0.05 - mesh.faceCentres[f].y))
+        }.max() ?? 1
+        print(String(format: "heated channel on 2 cores, continued at 600: ended at iteration %d, heat out %.5f W (%+.3f %%), outlet pressure off the outside air's by at most %.1e Pa", sol.state.iteration, qOut, (qOut - qIn) / qIn * 100, worst))
+        #expect(out.failure == nil)
+        #expect(sol.state.iteration < 3000, "the continued run did not converge")
+        #expect(abs(qOut - qIn) / qIn < 0.005, "heat out \(qOut) vs in \(qIn)")
+        #expect(worst < 1e-6, "outlet pressure differs from the outside air's by \(worst) Pa")
+        #expect(leastOutflow("outlet", sol) > 0)
+    }
+
+    /// Gravity alone moves nothing: without heating the density is the same everywhere, so the
+    /// channel flow with gravity must be the flow without it, and all of it leaves through the
+    /// outlet, whether the air is pushed in at a given velocity or drawn in by a total pressure
+    /// 0.02 Pa above the outlet's. (With one pressure over the outlet's height, gravity alone set up
+    /// the circulation described above: 4.9e-4 kg/s back in through the outlet, four times the
+    /// inlet's flow.)
+    @Test(.enabled(if: hasFoam), arguments: ["velocity inlet", "pressure inlet"])
+    func gravityAloneChangesNoFlow(_ inlet: String) throws {
+        let mesh = try channel()
+        func setup(gravity: Bool) -> CaseSetup {
+            var s = heatedChannel(mesh, heatFlux: 0, gravity: gravity)
+            if inlet == "pressure inlet" {
+                var b = BoundarySettings(type: .pressureInlet); b.gaugePressure = 0.02; b.temperature = 300
+                s.boundaries["inlet"] = b
+            }
+            return s
         }
+        let tag = inlet.replacingOccurrences(of: " ", with: "-")
+        let (with, _) = try runFoam(mesh, setup(gravity: true), tag: "gravity-on-" + tag)
+        let (without, _) = try runFoam(mesh, setup(gravity: false), tag: "gravity-off-" + tag)
+        let du = zip(with.state.u, without.state.u).map { norm($0 - $1) }.max() ?? 1
+        let inflow = -report(.massFlowRate, ["inlet"], with)
+        print(String(format: "isothermal channel, %@: velocity with and without gravity differs by at most %.1e m/s; inflow %.3e kg/s, least outflow at the outlet %.2e kg/s", inlet, du, inflow, leastOutflow("outlet", with)))
+        #expect(inflow > 5e-5, "no flow to compare: \(inflow) kg/s")
+        #expect(du < 5e-5, "gravity changed an isothermal flow by \(du) m/s")
+        #expect(leastOutflow("outlet", with) > 0, "air comes back in through the outlet")
+        #expect(abs(report(.massFlowRate, ["outlet"], with) - inflow) < 1e-6 * inflow)
+    }
+
+    /// Where OpenFOAM measures heights from (`hRef`) changes its own variable p_rgh and how well a
+    /// steady run converges, not the answer: the natural-convection cavity (Ra = 1e4) gives the
+    /// same Nusselt number, velocities and static pressure with the reference at the middle of the
+    /// mesh, where FluidCraft now puts it, as with OpenFOAM's default, the origin (the cavity's
+    /// floor), which is the case FluidCraft wrote before.
+    @Test(.enabled(if: hasFoam)) func referenceHeightDoesNotMoveTheAnswer() throws {
+        let (mesh, s, _) = try Benchmarks.naturalConvectionCase(log10Ra: 4, cells: 24)
+        var atOrigin = s
+        atOrigin.openfoam.fileOverrides["constant/hRef"] = FoamFile.header("uniformDimensionedScalarField", "hRef", location: "constant") + "dimensions      [0 1 0 0 0 0 0];\nvalue           0;\n"
+        let (mid, _) = try runFoam(mesh, s, tag: "href-mid")
+        let (origin, _) = try runFoam(mesh, atOrigin, tag: "href-origin")
+        let du = zip(mid.state.u, origin.state.u).map { norm($0 - $1) }.max() ?? 1
+        let dp = zip(mid.state.p, origin.state.p).map { abs($0 - $1) }.max() ?? 1
+        let uMax = mid.state.u.map { norm($0) }.max() ?? 0, pSpan = (mid.state.p.max() ?? 0) - (mid.state.p.min() ?? 0)
+        let q = (report(.heatTransferRate, ["x-min"], mid), report(.heatTransferRate, ["x-min"], origin))
+        print(String(format: "cavity Ra 1e4, hRef at mid-height and at the origin: velocity differs by at most %.1e of %.3e m/s, static pressure by %.1e of a span of %.3e Pa, wall heat %.6e and %.6e W", du, uMax, dp, pSpan, q.0, q.1))
+        #expect(uMax > 0 && du < 1e-4 * uMax, "velocity moved by \(du) of \(uMax) m/s")
+        #expect(dp < 1e-4 * pSpan, "static pressure moved by \(dp) of a span of \(pSpan) Pa")
+        #expect(abs(q.0 - q.1) < 1e-4 * abs(q.0))
+    }
+
+    /// One still atmosphere outside: a tall box of air at 300 K with an opening low on one side
+    /// and one high on the other, both at the same pressure and temperature, must stay at rest,
+    /// and the pressure read back must be the set pressure at the mesh's mid-height plus the
+    /// weight of the air above or below. Every path that writes an open boundary under gravity is
+    /// tried: a pressure outlet and a total-pressure inlet, an operating density, the Boussinesq
+    /// solver (pressure over density, density over the reference density), a time-accurate run,
+    /// and a fluid region beside a solid (one reference height for all regions).
+    /// (Air this still has only its viscosity to resist a push: 1 Pa out of balance across a cell
+    /// is 200 m/s in the first iteration, so the boundaries, the starting pressure and the density
+    /// must agree with OpenFOAM's to the last digits. With one pressure over both openings, as
+    /// FluidCraft wrote it before, the box empties itself and the steady run does not settle.)
+    @Test(.enabled(if: hasFoam), arguments: ["outlet above", "inlet above", "operating density", "Boussinesq fluid", "transient", "beside a solid"])
+    func stillAirStaysStill(_ variant: String) throws {
+        let solid = variant == "beside a solid"
+        let mesh = try BlockMeshSpec(x: BlockAxis(from: 0, to: 0.2, cells: 10), y: BlockAxis(from: 0, to: 0.4, cells: 20), depth: 0.01, patches: [
+            PatchRule(name: "low", kind: .pressureOutlet, boxMin: [0, 0, -1], boxMax: [0, 0.1, 1]),
+            PatchRule(name: "high", kind: .pressureOutlet, boxMin: [0.2, 0.3, -1], boxMax: [0.2, 0.4, 1]),
+        ], cellZones: solid ? [.init(name: "block", kind: .solid, box: [0.08, 0.16, -1, 0.12, 0.24, 1])] : []).build()
+        var s = CaseSetup()
+        s.models.viscous = .laminar; s.models.energy = true
+        var gas = Material(name: "air-iig"); gas.densityMethod = .incompressibleIdealGas
+        var density = air300
+        if variant == "Boussinesq fluid" {
+            gas.densityMethod = .boussinesq; gas.density = 1.2; gas.thermalExpansion = 1 / 300.0
+            s.general.operatingTemperature = 300
+            density = 1.2
+        }
+        s.materials.append(gas)
+        if solid { var k = material("block-solid", rho: 2700, cp: 900, k: 200); k.kind = .solid; s.materials.append(k) }
+        s.adopt(mesh: mesh)
+        for k in s.cellZones.keys { s.cellZones[k]!.material = "air-iig" }
+        if solid { s.cellZones["block"]!.kind = .solid; s.cellZones["block"]!.material = "block-solid" }
+        s.boundaries["low"] = BoundarySettings(type: .pressureOutlet)
+        s.boundaries["high"] = BoundarySettings(type: variant == "inlet above" ? .pressureInlet : .pressureOutlet)
+        // the floor holds the air's temperature, so that the temperature of air at rest is settled by something
+        var floor = BoundarySettings(type: .wall); floor.thermalCondition = .temperature; floor.temperature = 300
+        s.boundaries["y-min"] = floor
+        s.general.gravityEnabled = true; s.general.gravity = [0, -9.81, 0]
+        if variant == "operating density" { s.general.operatingDensity = air300 }
+        s.initialization.method = .standard
+        s.run.iterations = 200
+        if variant == "transient" { s.general.time = .transient; s.run.timeStepSize = 0.01; s.run.numberOfTimeSteps = 50 }
+        let (sol, out) = try runFoam(mesh, s, tag: "still-" + variant.replacingOccurrences(of: " ", with: "-"))
+        let speed = sol.state.u.map { norm($0) }.max() ?? 1
+        let low = report(.areaWeightedAverage, ["low"], sol), high = report(.areaWeightedAverage, ["high"], sol)
+        let head = density * 9.81 * 0.15        // the openings' centres are 0.15 m below and above mid-height
+        print(String(format: "still air, %@ (%@): largest speed %.1e m/s; pressure low %+.6f Pa, high %+.6f Pa (weight of 0.15 m of air: %.6f Pa)", variant, out.report.application.rawValue, speed, low, high, head))
+        #expect(speed < 1e-6, "still air moves at \(speed) m/s")
+        #expect(abs(low - head) < 1e-6 && abs(high + head) < 1e-6, "pressure at the openings \(low), \(high) Pa; expected ±\(head)")
     }
 
     /// Taylor–Couette flow (inner cylinder r = 0.5 rotating at 1 rad/s, outer wall r = 2 at rest)

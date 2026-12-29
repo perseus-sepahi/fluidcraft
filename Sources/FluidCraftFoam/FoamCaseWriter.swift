@@ -344,6 +344,9 @@ final class Writer {
     let interfaces: [String: (region: String, patch: String)]
     /// Pressure solved by the Metal plug-in (metalAMGPCG).
     var gpuPressure = false
+    /// Multi-region: the middle of the whole mesh, so that every fluid region measures heights
+    /// from the same place (nil: the middle of this writer's mesh).
+    var gravityDatum: Vec3?
 
     init(mesh: Mesh, setup: CaseSetup, dir: URL, initial: FlowState?, startTime: Double,
          region: String? = nil, interfaces: [String: (region: String, patch: String)] = [:], app appOverride: FoamApplication? = nil) {
@@ -862,6 +865,117 @@ final class Writer {
 
     func pressureValue(_ gauge: Double) -> Double { thermal ? pop + gauge : gauge / rho }
 
+    // MARK: Gravity: the reference height, and the still fluid outside open boundaries
+
+    /// Gravity as a p_rgh solver applies it: zero when gravity is off or the solver has no p_rgh.
+    var gravity: Vec3 {
+        guard usesPrgh, s.general.gravityEnabled else { return .zero }
+        let g = s.general.gravity
+        return Vec3(g.count > 0 ? g[0] : 0, g.count > 1 ? g[1] : 0, g.count > 2 ? g[2] : 0)
+    }
+
+    /// OpenFOAM's `hRef` and the `ghRef` it makes of it (p_rgh = p − ρ (g·x − ghRef)). Left alone,
+    /// heights are measured from the coordinate origin, wherever the geometry happens to sit; the
+    /// further that is from where the density changes, the more p_rgh has to move whenever the
+    /// temperature does, and a steady run stalls. FluidCraft measures from the middle of the mesh.
+    lazy var heightReference: (hRef: Double, ghRef: Double) = {
+        let g = gravity, gm = norm(g)
+        guard gm > 0 else { return (0, 0) }
+        // OpenFOAM: ghRef = (g · |g|-componentwise / |g|) hRef, which is ∓|g| hRef for gravity along an axis
+        let along = dot(g, Vec3(abs(g.x), abs(g.y), abs(g.z))) / gm
+        guard abs(along) > 1e-9 * gm else { return (0, 0) }       // gravity askew with mixed signs: no height to give
+        let c = gravityDatum ?? 0.5 * (m.bounds.min + m.bounds.max)
+        let h = Double(FoamNum.s(dot(g, c) / along)) ?? 0          // the value as the file holds it
+        return (h, along * h)
+    }()
+
+    /// g·x − ghRef at a boundary face: minus |g| times its height above the reference.
+    func gravityHead(_ bf: Int) -> Double { dot(gravity, m.faceCentres[bf + m.nInternalFaces]) - heightReference.ghRef }
+
+    /// OpenFOAM's universal gas constant, J/(kmol K): 1000 N_A k with the Boltzmann constant of
+    /// its etc/controlDict and the Avogadro number of its source (unchanged from v2406 to v2612). It
+    /// differs from today's value in the seventh digit; a density worked out here must be the one the
+    /// solver works out, or still fluid at an open boundary is not quite in balance with the outside.
+    static let foamGasConstant = 1e3 * (6.0221417930e+23 * 1.38065e-23)
+
+    /// Density of the fluid at a temperature as the solver will have it, in the units of its p_rgh:
+    /// kg/m³, or ρ/ρ0 for the Boussinesq solvers. nil for an equation of state with no formula here.
+    func solverDensity(T: Double, gauge: Double = 0) -> Double? {
+        let T0 = s.general.operatingTemperature
+        if boussinesq { return 1 - (mat.densityMethod == .boussinesq ? mat.thermalExpansion : 0) * (T - T0) }
+        let R = Writer.foamGasConstant / (Double(FoamNum.s(mat.molecularWeight)) ?? mat.molecularWeight)
+        switch thermoChoice.eos {
+        case "incompressiblePerfectGas": return pop / (R * max(T, 1e-300))
+        case "perfectGas": return (pop + gauge) / (R * max(T, 1e-300))
+        case "Boussinesq": return mat.density * (1 - mat.thermalExpansion * (T - T0))
+        case "rhoConst": return mat.density
+        case "icoPolynomial": return o.thermo.rhoCoeffs.reversed().reduce(0) { $0 * T + $1 }
+        case "perfectFluid": return o.thermo.perfectFluidRho0 + (pop + gauge) / (o.thermo.perfectFluidR * max(T, 1e-300))
+        default: return nil
+        }
+    }
+
+    /// Density of the still fluid outside an open boundary, in the units of the solver's p_rgh.
+    /// The operating density when one is set: one outside density for every opening, Fluent's
+    /// convention. Otherwise the fluid at the temperature given for that boundary, so that fluid
+    /// entering there is in balance with the pressure imposed there; openings with equal
+    /// settings get equal densities.
+    func ambientDensity(_ p: Patch) -> Double {
+        if let r0 = s.general.operatingDensity { return boussinesq ? r0 / rho : r0 }
+        var tA = 0.0, pA = 0.0, area = 0.0
+        for i in 0..<p.zone.count {
+            let a = m.faceAreaMag[p.zone.start + i]
+            tA += a * bcd.thermal.value[p.first + i]; pA += a * bcd.pSpec[p.first + i]; area += a
+        }
+        let T = area > 0 ? tA / area : s.general.operatingTemperature
+        if let d = solverDensity(T: T, gauge: area > 0 ? pA / area : 0) { return d }
+        report.warnings.append("\(p.zone.name): the density of the outside fluid is taken as \(FoamNum.s(mat.density)) kg/m³ under gravity (no formula here for \(thermoChoice.eos)); set the operating density to the outside density.")
+        return mat.density
+    }
+
+    /// The pressure an open boundary of a p_rgh solver holds: the pressure set for it, which is
+    /// the static pressure at the reference height, plus the weight of the still fluid outside
+    /// between that height and each face. Without gravity it is the set pressure itself. (One
+    /// value for the whole boundary would say the outside fluid weighs nothing, and the fluid
+    /// inside pours out at the bottom of the opening and is drawn back in at the top.) Written in
+    /// full precision: the heads are small beside the operating pressure.
+    func openBoundaryPressure(_ p: Patch) -> String {
+        guard norm(gravity) > 0 else { return scalarValues(p) { pressureValue(bcd.pSpec[$0]) } }
+        let rhoOut = ambientDensity(p)
+        let vals = (0..<p.zone.count).map { i -> Double in pressureValue(bcd.pSpec[p.first + i]) + rhoOut * gravityHead(p.first + i) }
+        if vals.allSatisfy({ $0 == vals[0] }) { return "uniform \(FoamNum.full(vals[0]))" }
+        return "nonuniform List<scalar> \(vals.count)\n(\n" + vals.map(FoamNum.full).joined(separator: "\n") + "\n)"
+    }
+
+    /// The starting p and p_rgh of a case under gravity. A buoyant solver reads one and makes the
+    /// other of it (the thermophysical solvers read p, the Boussinesq ones p_rgh), so each is
+    /// written with the fluid's weight in or out. The pressure of the Initialization page, like a
+    /// boundary's, is the pressure at the reference height: the weight is added for p. A solution
+    /// carries the static pressure: the weight is taken off for p_rgh. (One static pressure
+    /// everywhere would start the run with fluid that nothing holds up.)
+    func startingPressuresUnderGravity(_ st: FlowState?) -> (p: String, prgh: String)? {
+        let g = gravity
+        guard norm(g) > 0 else { return nil }
+        let fromSolution = st.map { !$0.isInitialization } ?? false
+        let pUniform = pressureValue(s.initialization.gaugePressure.constantValue ?? 0)
+        let tUniform = s.initialization.temperature.constantValue ?? 300
+        let hasP = st?.p.count == m.nCells, hasT = st?.T.count == m.nCells
+        var stat = [Double](repeating: 0, count: m.nCells), reduced = stat
+        for c in 0..<m.nCells {
+            let given = hasP ? pressureValue(st!.p[c]) : pUniform
+            let gauge = hasP ? st!.p[c] : (s.initialization.gaugePressure.constantValue ?? 0)
+            let weight = (solverDensity(T: hasT ? st!.T[c] : tUniform, gauge: gauge) ?? (boussinesq ? 1 : mat.density))
+                * (dot(g, m.cellCentres[c]) - heightReference.ghRef)
+            stat[c] = fromSolution ? given : given + weight
+            reduced[c] = fromSolution ? given - weight : given
+        }
+        func list(_ v: [Double]) -> String {
+            if let f = v.first, v.allSatisfy({ $0 == f }) { return "uniform \(FoamNum.full(f))" }
+            return "nonuniform List<scalar> \(v.count)\n(\n" + v.map(FoamNum.full).joined(separator: "\n") + "\n)\n"
+        }
+        return (list(stat), list(reduced))
+    }
+
     func writeFields() throws {
         let st = initial
         let wall = "        type            noSlip;\n"
@@ -925,15 +1039,17 @@ final class Writer {
         if usesPrgh {
             let pLevel = thermal ? pop : 0
             let rhoName = boussinesq ? "        rho             rhok;\n" : ""
-            try field("p", cls: "volScalarField", dim: pDim, values: pInternal) { _ in
+            let start = startingPressuresUnderGravity(st)
+            try field("p", cls: "volScalarField", dim: pDim, values: start?.p ?? pInternal) { _ in
                 "        type            calculated;\n        value           uniform \(FoamNum.s(pLevel));\n"
             }
-            try field("p_rgh", cls: "volScalarField", dim: pDim, values: pInternal) { p in
+            try field("p_rgh", cls: "volScalarField", dim: pDim, values: start?.prgh ?? pInternal) { p in
                 switch p.kind {
+                // p and p0 are static pressures: OpenFOAM takes the weight of the fluid at the boundary off them
                 case .pressureOutlet, .pressureFarField:
-                    return "        type            prghPressure;\n" + rhoName + "        p               \(fixedP(p));\n        value           \(fixedP(p));\n"
+                    return "        type            prghPressure;\n" + rhoName + "        p               \(self.openBoundaryPressure(p));\n        value           \(fixedP(p));\n"
                 case .pressureInlet:
-                    return "        type            prghTotalPressure;\n" + rhoName + "        p0              \(fixedP(p));\n        value           \(fixedP(p));\n"
+                    return "        type            prghTotalPressure;\n" + rhoName + "        p0              \(self.openBoundaryPressure(p));\n        value           \(fixedP(p));\n"
                 default:
                     return "        type            fixedFluxPressure;\n" + rhoName + "        value           uniform \(FoamNum.s(pLevel));\n"
                 }
@@ -1236,6 +1352,11 @@ final class Writer {
             let g = s.general.gravityEnabled ? s.general.gravity : [0, 0, 0]
             try put("constant/g", FoamFile.header("uniformDimensionedVectorField", "g", location: "constant")
                     + "dimensions      [0 1 -2 0 0 0 0];\nvalue           \(FoamNum.vec(g));\n")
+        }
+        if norm(gravity) > 0 {
+            try put("constant/hRef", FoamFile.header("uniformDimensionedScalarField", "hRef", location: "constant")
+                    + "// p_rgh = p - rho g (height - hRef): heights are measured from the middle of the mesh\n"
+                    + "dimensions      [0 1 0 0 0 0 0];\nvalue           \(FoamNum.s(heightReference.hRef));\n")
         }
 
         // MRF zones
@@ -2457,6 +2578,8 @@ final class Writer {
 
 enum FoamNum {
     static func s(_ v: Double) -> String { String(format: "%.10g", v.isFinite ? v : 0) }
+    /// Every digit of the number, for values whose small differences matter.
+    static func full(_ v: Double) -> String { String(format: "%.17g", v.isFinite ? v : 0) }
     static func vec(_ v: Vec3) -> String { "(\(s(v.x)) \(s(v.y)) \(s(v.z)))" }
     static func vec(_ a: [Double]) -> String { vec(Vec3(a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0)) }
     /// Time directory name the way OpenFOAM's `timeFormat general` prints it.
