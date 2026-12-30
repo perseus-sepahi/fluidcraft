@@ -90,9 +90,10 @@ public enum FoamRunPlan {
         }
         if report.runsPotentialFoam {
             // potentialFoam's fluxes describe the potential flow alone: when velocity patches are put
-            // on its result, the solver computes the fluxes from the patched velocity instead
+            // on its result, the solver computes the fluxes from the patched velocity instead; a
+            // p_rgh solver's pressure boundaries are in p_rgh (`FoamCaseReport.potentialFoamArguments`)
             st.append(FoamStage(id: "potentialFoam", title: "Potential-flow initialisation", command: "potentialFoam",
-                                arguments: report.appliesVelocityPatches ? [] : ["-writephi"], parallel: par, logName: "potentialFoam"))
+                                arguments: report.potentialFoamArguments, parallel: par, logName: "potentialFoam"))
             if report.appliesVelocityPatches {
                 st.append(FoamStage(id: "velocityPatches", title: "Velocity patches on the potential flow", command: "setExprFields",
                                     arguments: ["-dict", Writer.velocityPatchDictionary], parallel: par, logName: "setExprFields"))

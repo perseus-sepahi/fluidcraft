@@ -113,6 +113,18 @@ import FluidCraftGPU
         return (mesh, s)
     }
 
+    /// The same channel with a Boussinesq fluid at its reference temperature: a p_rgh solver
+    /// (buoyantBoussinesqSimpleFoam) that hybrid initialization starts with potentialFoam.
+    static func boussinesqChannel() throws -> (Mesh, CaseSetup) {
+        var (mesh, s) = try channel()
+        s.models.energy = true
+        var fluid = Material(name: "bq"); fluid.densityMethod = .boussinesq; fluid.density = 1.2; fluid.thermalExpansion = 0.003
+        s.materials.append(fluid)
+        for k in s.cellZones.keys { s.cellZones[k]!.material = "bq" }
+        s.general.operatingTemperature = 300
+        return (mesh, s)
+    }
+
     /// y-velocity 0.2 in the box 0.5 ≤ x ≤ 1, y ≤ 0.5: 5 × 5 cells.
     static func kick(field: String = "y-velocity", value: Quantity = 0.2) -> PatchSettings {
         var p = PatchSettings()
@@ -260,18 +272,11 @@ import FluidCraftGPU
     /// Both at once, through OpenFOAM, on one core and on two: a Boussinesq fluid under gravity is
     /// the one kind of case that has potentialFoam and a p_rgh solver together. The outlet carries
     /// the weight of the fluid outside and the pressure starts hydrostatic (gravity with open
-    /// boundaries); the patch stage still runs between potentialFoam and the solver, and the
-    /// solver starts with the patch's velocity in the patch's cells. The fluid is at the reference
-    /// temperature everywhere, so its weight is held by the pressure alone and must not change the
-    /// flow: the result is the one of the same case without gravity.
-    /// (What potentialFoam itself returns for a p_rgh case is not judged here.)
+    /// boundaries); the velocity starts from the patched potential flow, as without gravity. The
+    /// fluid is at the reference temperature everywhere, so its weight is held by the pressure
+    /// alone and must not change the flow: the result is the one of the same case without gravity.
     @Test(.enabled(if: hasOpenFOAM), arguments: [1, 2]) func patchedStartUnderGravity(cores: Int) throws {
-        var (mesh, base) = try Self.channel()
-        base.models.energy = true
-        var fluid = Material(name: "bq"); fluid.densityMethod = .boussinesq; fluid.density = 1.2; fluid.thermalExpansion = 0.003
-        base.materials.append(fluid)
-        for k in base.cellZones.keys { base.cellZones[k]!.material = "bq" }
-        base.general.operatingTemperature = 300
+        var (mesh, base) = try Self.boussinesqChannel()
         base.initialization.patches = [Self.kick()]
         base.run.iterations = 20
         base.openfoam.cores = cores
@@ -294,15 +299,17 @@ import FluidCraftGPU
         #expect(hRef.contains("value           0.5;"))
         let prgh = try String(contentsOf: dir.appendingPathComponent("0/p_rgh"), encoding: .utf8)
         #expect(prgh.contains("type            prghPressure;") && prgh.contains("p               nonuniform List<scalar> 10"))
-        // the velocity-patch start: the stage ran, and the solver began with the patch's velocity in the patch's cells
-        #expect(FoamRunPlan.stages(report: heavy.report, setup: base, freshMesh: true).contains { $0.command == "setExprFields" })
+        // the velocity-patch start: the solver began from the channel's potential flow (1 m/s along x) with the patch on it
         let starts = cores == 1 ? [dir.appendingPathComponent("0")] : (0..<cores).map { dir.appendingPathComponent("processor\($0)/0") }
         var patched = 0, cells = 0
         for start in starts {
             let u = try vectors(start.appendingPathComponent("U"))
             let keep = try vectors(start.appendingPathComponent("fluidcraftPatchKeep"), cells: u.count)
             cells += u.count
-            for c in u.indices where keep[c].y == 0 { patched += 1; #expect(u[c].y == 0.2, "y-velocity \(u[c].y) in the patch") }
+            for c in u.indices {
+                #expect(abs(u[c].x - 1) < 0.01, "x-velocity \(u[c].x)")
+                if keep[c].y == 0 { patched += 1; #expect(u[c].y == 0.2) } else { #expect(abs(u[c].y) < 0.01, "y-velocity \(u[c].y) outside the patch") }
+            }
         }
         #expect(cells == mesh.nCells && patched == 25)
 
@@ -314,6 +321,71 @@ import FluidCraftGPU
         #expect(a.count == mesh.nCells && apart < 1e-8, "the fluid's weight changed the flow by \(apart) m/s")
         if heavy.failure == nil && light.failure == nil && ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil {
             try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: lightDir)
+        }
+    }
+
+    /// potentialFoam finds where the flow leaves from the boundaries that fix the pressure. A
+    /// p_rgh solver has those in `0/p_rgh`: its `0/p` is calculated on every boundary, and read
+    /// from there the potential is held at zero on the walls and the inlet too, so the flow that
+    /// comes back is almost none. Such a case therefore names the field (`-pName p_rgh`).
+    @Test func pRghCaseShowsPotentialFoamItsOutlets() throws {
+        func written(_ s: CaseSetup, _ mesh: Mesh) throws -> (FoamCaseReport, [String], String) {
+            let dir = tempDir("pname")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let r = try FoamCaseWriter.write(mesh: mesh, setup: s, to: dir, initial: try FoamSolve.initialFields(mesh: mesh, setup: s))
+            let stage = try #require(FoamRunPlan.stages(report: r, setup: s, freshMesh: true).first { $0.id == "potentialFoam" })
+            return (r, stage.arguments, try String(contentsOf: dir.appendingPathComponent("Allrun"), encoding: .utf8))
+        }
+        var (mesh, s) = try Self.boussinesqChannel()
+        let (r, arguments, allrun) = try written(s, mesh)
+        #expect(r.application == .buoyantBoussinesqSimpleFoam && r.runsPotentialFoam && r.potentialFoamPressure == "p_rgh")
+        #expect(arguments == ["-pName", "p_rgh", "-writephi"])
+        #expect(allrun.contains("runApplication potentialFoam -pName p_rgh -writephi\n"))
+        // with a velocity patch to come: the same field, and no fluxes written
+        s.initialization.patches = [Self.kick()]
+        let patched = try written(s, mesh)
+        #expect(patched.1 == ["-pName", "p_rgh"])
+        #expect(patched.2.contains("runApplication potentialFoam -pName p_rgh\nrunApplication setExprFields -dict system/fluidcraftVelocityPatches\n"))
+        // no boundary that fixes the pressure: nothing for potentialFoam to find in p_rgh, written as before
+        s.initialization.patches = []
+        s.boundaries["xmax"] = BoundarySettings(type: .outflow)
+        let closed = try written(s, mesh)
+        #expect(closed.0.runsPotentialFoam && closed.0.potentialFoamPressure == nil && closed.1 == ["-writephi"])
+        // a solver with p alone reads p, as before
+        let (plainMesh, plain) = try Self.channel()
+        let kinematic = try written(plain, plainMesh)
+        #expect(kinematic.0.application == .simpleFoam && kinematic.0.potentialFoamPressure == nil && kinematic.1 == ["-writephi"])
+        #expect(kinematic.2.contains("runApplication potentialFoam -writephi\n"))
+    }
+
+    /// Through OpenFOAM, on one core and on two: the Boussinesq solver starts from the channel's
+    /// potential flow, 1 m/s along x in every cell, with potentialFoam's fluxes beside it.
+    /// (Before, potentialFoam read `0/p` and returned about 0.0001 m/s.)
+    @Test(.enabled(if: hasOpenFOAM), arguments: [1, 2]) func pRghSolverStartsFromThePotentialFlow(cores: Int) throws {
+        var (mesh, s) = try Self.boussinesqChannel()
+        s.openfoam.cores = cores
+        s.openfoam.loadResults = false
+        s.openfoam.caseDirectory = "/tmp/fluidcraft-test-prgh-potential-\(cores)"
+        let dir = URL(fileURLWithPath: s.openfoam.caseDirectory)
+        try? FileManager.default.removeItem(at: dir)
+        var lines: [String] = []
+        let out = try FoamSolve(mesh: mesh, setup: s).run(initial: try FoamSolve.initialFields(mesh: mesh, setup: s),
+                                                          log: { lines.append($0) }, progress: { _, _, _, _ in })
+        #expect(out.failure == nil, "\(out.failure ?? "")\n\(lines.suffix(25).joined(separator: "\n"))")
+        #expect(out.report.application == .buoyantBoussinesqSimpleFoam && out.report.potentialFoamPressure == "p_rgh")
+        let starts = cores == 1 ? [dir.appendingPathComponent("0")] : (0..<cores).map { dir.appendingPathComponent("processor\($0)/0") }
+        var cells = 0, slowest = Double.infinity, sideways = 0.0
+        for start in starts {
+            let u = try vectors(start.appendingPathComponent("U"))
+            #expect(FileManager.default.fileExists(atPath: start.appendingPathComponent("phi").path))
+            cells += u.count
+            for v in u { slowest = min(slowest, v.x); sideways = max(sideways, abs(v.y)) }
+            #expect(u.allSatisfy { abs($0.x - 1) < 0.01 && abs($0.y) < 0.01 })
+        }
+        print(String(format: "p_rgh solver's start, %d core(s): x-velocity at least %.5f m/s, y-velocity at most %.1e m/s", cores, slowest, sideways))
+        #expect(cells == mesh.nCells)
+        if out.failure == nil && ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil {
+            try? FileManager.default.removeItem(at: dir)
         }
     }
 }

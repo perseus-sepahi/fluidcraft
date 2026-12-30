@@ -14,6 +14,18 @@ public struct FoamCaseReport: Sendable {
     /// whole velocity field from the boundary conditions: a `setExprFields` stage follows it
     /// (`system/fluidcraftVelocityPatches`).
     public var appliesVelocityPatches = false
+    /// The pressure field potentialFoam is told to read (`-pName`); nil for its own choice, `p`.
+    /// It takes the boundaries that fix the pressure as the places where its flow leaves or
+    /// enters freely. A p_rgh solver has those in `0/p_rgh`; its `0/p` is calculated on every
+    /// boundary, which potentialFoam reads as the potential held at zero all round, the walls and
+    /// the inlet included, and the flow it returns is then almost none.
+    public var potentialFoamPressure: String? = nil
+    /// What potentialFoam is run with. Its fluxes are written (`-writephi`) unless velocity
+    /// patches are put on its velocity afterwards: the solver then computes them from the patched
+    /// velocity.
+    public var potentialFoamArguments: [String] {
+        (potentialFoamPressure.map { ["-pName", $0] } ?? []) + (appliesVelocityPatches ? [] : ["-writephi"])
+    }
     public var files: [String] = []
     public var warnings: [String] = []
     /// Report definitions OpenFOAM evaluates live: FluidCraft report name → how to read it from
@@ -387,6 +399,9 @@ final class Writer {
             velocityPatches = nil
         }
         report.appliesVelocityPatches = velocityPatches != nil
+        // with no boundary that fixes the pressure there is nothing for potentialFoam to find in p_rgh
+        // (and its potential would need a reference there): such a case is left as it was
+        if report.runsPotentialFoam, usesPrgh, hasFixedPressure { report.potentialFoamPressure = "p_rgh" }
     }
 
     func prepare() throws {
@@ -2595,7 +2610,7 @@ final class Writer {
         if report.runsPotentialFoam {
             // with velocity patches to come, the solver computes its fluxes from the patched velocity
             let run = cores > 1 ? "runParallel" : "runApplication"
-            allrun += run + " potentialFoam\(report.appliesVelocityPatches ? "" : " -writephi")\n"
+            allrun += run + " potentialFoam" + report.potentialFoamArguments.map { " " + $0 }.joined() + "\n"
             if report.appliesVelocityPatches { allrun += run + " setExprFields -dict \(Writer.velocityPatchDictionary)\n" }
         }
         // custom stages: OpenFOAM applications only, every word quoted (never shell-interpreted)
