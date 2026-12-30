@@ -256,4 +256,64 @@ import FluidCraftGPU
             try? FileManager.default.removeItem(at: dir)
         }
     }
+
+    /// Both at once, through OpenFOAM, on one core and on two: a Boussinesq fluid under gravity is
+    /// the one kind of case that has potentialFoam and a p_rgh solver together. The outlet carries
+    /// the weight of the fluid outside and the pressure starts hydrostatic (gravity with open
+    /// boundaries); the patch stage still runs between potentialFoam and the solver, and the
+    /// solver starts with the patch's velocity in the patch's cells. The fluid is at the reference
+    /// temperature everywhere, so its weight is held by the pressure alone and must not change the
+    /// flow: the result is the one of the same case without gravity.
+    /// (What potentialFoam itself returns for a p_rgh case is not judged here.)
+    @Test(.enabled(if: hasOpenFOAM), arguments: [1, 2]) func patchedStartUnderGravity(cores: Int) throws {
+        var (mesh, base) = try Self.channel()
+        base.models.energy = true
+        var fluid = Material(name: "bq"); fluid.densityMethod = .boussinesq; fluid.density = 1.2; fluid.thermalExpansion = 0.003
+        base.materials.append(fluid)
+        for k in base.cellZones.keys { base.cellZones[k]!.material = "bq" }
+        base.general.operatingTemperature = 300
+        base.initialization.patches = [Self.kick()]
+        base.run.iterations = 20
+        base.openfoam.cores = cores
+        func run(gravity: Bool) throws -> (FoamSolve.Outcome, URL) {
+            var s = base
+            s.general.gravityEnabled = gravity; s.general.gravity = [0, -9.81, 0]
+            s.openfoam.caseDirectory = "/tmp/fluidcraft-test-patch-gravity-\(gravity ? "on" : "off")-\(cores)"
+            let dir = URL(fileURLWithPath: s.openfoam.caseDirectory)
+            try? FileManager.default.removeItem(at: dir)
+            var lines: [String] = []
+            let out = try FoamSolve(mesh: mesh, setup: s).run(initial: try FoamSolve.initialFields(mesh: mesh, setup: s),
+                                                              log: { lines.append($0) }, progress: { _, _, _, _ in })
+            #expect(out.failure == nil, "gravity \(gravity): \(out.failure ?? "")\n\(lines.suffix(25).joined(separator: "\n"))")
+            #expect(out.report.application == .buoyantBoussinesqSimpleFoam && out.report.runsPotentialFoam && out.report.appliesVelocityPatches)
+            return (out, dir)
+        }
+        let (heavy, dir) = try run(gravity: true)
+        // gravity with open boundaries: heights from mid-channel, the outlet's pressure a list (one value per face)
+        let hRef = try String(contentsOf: dir.appendingPathComponent("constant/hRef"), encoding: .utf8)
+        #expect(hRef.contains("value           0.5;"))
+        let prgh = try String(contentsOf: dir.appendingPathComponent("0/p_rgh"), encoding: .utf8)
+        #expect(prgh.contains("type            prghPressure;") && prgh.contains("p               nonuniform List<scalar> 10"))
+        // the velocity-patch start: the stage ran, and the solver began with the patch's velocity in the patch's cells
+        #expect(FoamRunPlan.stages(report: heavy.report, setup: base, freshMesh: true).contains { $0.command == "setExprFields" })
+        let starts = cores == 1 ? [dir.appendingPathComponent("0")] : (0..<cores).map { dir.appendingPathComponent("processor\($0)/0") }
+        var patched = 0, cells = 0
+        for start in starts {
+            let u = try vectors(start.appendingPathComponent("U"))
+            let keep = try vectors(start.appendingPathComponent("fluidcraftPatchKeep"), cells: u.count)
+            cells += u.count
+            for c in u.indices where keep[c].y == 0 { patched += 1; #expect(u[c].y == 0.2, "y-velocity \(u[c].y) in the patch") }
+        }
+        #expect(cells == mesh.nCells && patched == 25)
+
+        let (light, lightDir) = try run(gravity: false)
+        #expect(!FileManager.default.fileExists(atPath: lightDir.appendingPathComponent("constant/hRef").path))
+        let a = try #require(heavy.solution).state.u, b = try #require(light.solution).state.u
+        let apart = zip(a, b).map { norm($0 - $1) }.max() ?? 1
+        print(String(format: "patched start under gravity, %d core(s): largest difference from the run without gravity %.1e m/s", cores, apart))
+        #expect(a.count == mesh.nCells && apart < 1e-8, "the fluid's weight changed the flow by \(apart) m/s")
+        if heavy.failure == nil && light.failure == nil && ProcessInfo.processInfo.environment["FLUIDCRAFT_KEEP_TEST_CASES"] == nil {
+            try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: lightDir)
+        }
+    }
 }
