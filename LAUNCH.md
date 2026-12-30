@@ -1,5 +1,47 @@
 # FluidCraft launch record
 
+## 1.4.2 — 30 December 2026
+
+Three faults in the cases FluidCraft writes for OpenFOAM, found by the two follow-ups to 1.4.1's
+weak checks (the heated-channel heat balance and the cylinder-wake validation) and by testing their
+fixes together. All three were in every release up to 1.4.1, on OpenFOAM v2606 and v2612 alike.
+With gravity on, a pressure outlet, pressure inlet or far field of a p_rgh solver held one pressure
+over its height and the run started from one pressure, so fluid circulated through the opening
+(heated channel: out at 1.7 m/s, back in at 3.9 times the inlet's mass flow, never converged);
+openings now carry the weight of the still fluid outside, runs start hydrostatic, and `constant/hRef`
+puts the reference height at mid-height of the mesh. **This changes the results of existing cases
+with gravity and an open boundary.** A velocity patch from the Initialization page never reached the
+solver under hybrid initialization, the default: potentialFoam replaced it; a `setExprFields` stage
+now puts the patches on its result. And for a p_rgh (Boussinesq) case potentialFoam was shown `p`,
+which has no outlet in it, and returned almost no flow; it now reads `p_rgh`. The heat balance is a
+real test again (-0.06 %, no known issue left) and the wake validation gives St 0.1647 and mean C_D
+1.3407 on every run. Docs/Technical.md has the details.
+
+| OS | Edition | Version / build | Where |
+|---|---|---|---|
+| macOS 15+, Apple silicon | Direct (Developer ID, hardened runtime, notarized, stapled) | 1.4.2 (47) | GitHub release `v1.4.2`: `FluidCraft.dmg` and `appcast.xml`; Homebrew `perseus-sepahi/tap/fluidcraft` |
+
+- Release: https://github.com/perseus-sepahi/fluidcraft/releases/tag/v1.4.2 (tag at e83c66e)
+- Built as 1.4.1 was, with both OpenFOAM versions
+  (`FLUIDCRAFT_OPENFOAM=~/OpenFOAM/test/OpenFOAM-v2612.app Scripts/build-app.sh release`).
+- Checked before publishing: 191 tests on v2606 and on v2612, none a known issue; all 17 validation
+  checks on both (run on the commit before the version change). In the app's window on v2606: the
+  cylinder tutorial ran the stage "Velocity patches on the potential flow"; the backward-step
+  tutorial with the energy equation on (a Boussinesq case, so potentialFoam ran with `-pName p_rgh`)
+  gave the same mass flow, outlet velocity and wall shear with gravity on as with it off, with
+  `constant/hRef` and a per-face outlet pressure written. Gravity was switched on through a saved
+  case file, not by clicking its switch.
+- Checked after publishing: the downloaded disk image has the cask's sha256 (c472b265…5c9752) and the
+  feed is the one built; `sign_update --verify` accepts the signature; a test copy marked 1.4.1 (40)
+  was offered 1.4.2 by FluidCraft › Check for Updates…, installed it and relaunched as the notarized
+  release. Not seen: the release notes inside the update window (the test window was on another
+  Space and its notes area was captured blank).
+- Homebrew tap at 1.4.2 (`brew audit --cask --online` and `brew style` pass). Website: no change.
+- The three commits of the fixes carried a co-author trailer; removed before the push
+  (`git filter-branch --msg-filter`), trees unchanged.
+- Suspected, not checked: hybrid initialization of a case with a velocity inlet and an outflow
+  boundary but no pressure boundary may stop in potentialFoam.
+
 ## 1.4.1 — 26 December 2026
 
 FluidCraft on OpenFOAM v2612, which `brew install gerlero/openfoam/openfoam` installs since
