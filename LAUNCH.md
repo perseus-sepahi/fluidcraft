@@ -37,7 +37,7 @@ real test again (-0.06 %, no known issue left) and the wake validation gives St 
   release. Not seen: the release notes inside the update window (the test window was on another
   Space and its notes area was captured blank).
 - Homebrew tap at 1.4.2 (`brew audit --cask --online` and `brew style` pass). Website: no change.
-- The three commits of the fixes carried a co-author trailer; removed before the push
+- The commits of the fixes carried a co-author trailer; removed before the push
   (`git filter-branch --msg-filter`), trees unchanged.
 - Suspected, not checked: hybrid initialization of a case with a velocity inlet and an outflow
   boundary but no pressure boundary may stop in potentialFoam.
